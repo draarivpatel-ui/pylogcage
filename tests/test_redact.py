@@ -69,6 +69,10 @@ _AUTH_POSITIVE = [
     ("text_after", "Bearer abcdefgh12345678 done", "Bearer " + R + " done"),
     ("auth_alpha_opaque", "Authorization: Bearer abcdefghijklmnop", "Authorization: Bearer " + R),
     ("basic_alpha_opaque", "Authorization: Basic abcdefghijklmnop", "Authorization: Basic " + R),
+    ("standalone_bearer_alpha_opaque", "Bearer abcdefghijklmnop", "Bearer " + R),
+    ("standalone_bearer_alpha_text_after", "Bearer abcdefghijklmnop done", "Bearer " + R + " done"),
+    ("uppercase_bearer_alpha_opaque", "BEARER abcdefghijklmnop", "BEARER " + R),
+    ("standalone_basic_alpha_opaque", "Basic abcdefghijklmnop", "Basic " + R),
     ("short_in_authorization", "Authorization: Bearer abc", "Authorization: Bearer " + R),
 ]
 for _name, _input, _expected in _AUTH_POSITIVE:
@@ -76,6 +80,9 @@ for _name, _input, _expected in _AUTH_POSITIVE:
 
 _AUTH_NEGATIVE = [
     ("bearer_prose", "bearer of good news"),
+    ("capitalized_bearer_authentication", "Bearer authentication is case insensitive"),
+    ("capitalized_bearer_responsibility", "Bearer responsibility for loss"),
+    ("bearer_responsibility", "bearer responsibility for loss"),
     ("basic_prose", "basic authentication"),
     ("bearer_short", "Bearer abc"),
     ("embedded_bearer", "xBearer abcdefgh12345678"),

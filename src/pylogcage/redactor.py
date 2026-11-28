@@ -305,7 +305,19 @@ def _is_bearer_token_char(cp: int) -> bool:
     return _is_ascii_alnum(cp) or cp in (45, 46, 95, 126, 43, 47, 61)
 
 
-def _looks_like_token_shape(token: str) -> bool:
+_AUTH_PROSE_TERMS = frozenset((
+    "authentication", "authorization", "credentials", "header", "headers",
+    "protocol", "protocols", "scheme", "schemes", "security", "securities",
+    "token", "tokens", "certificate", "certificates", "debenture", "debentures",
+    "instrument", "instruments", "obligation", "obligations", "responsibility",
+))
+
+
+def _is_auth_prose_term(token: str) -> bool:
+    return token.lower() in _AUTH_PROSE_TERMS
+
+
+def _looks_like_token_shape(token: str, allow_alpha: bool = False) -> bool:
     if len(token) < 8:
         return False
     if len(token) >= 24:
@@ -318,7 +330,11 @@ def _looks_like_token_shape(token: str) -> bool:
             has_digit = True
         elif not _is_ascii_alpha(cp):
             has_symbol = True
-    return has_digit or has_symbol
+    return has_digit or has_symbol or (allow_alpha and not _is_auth_prose_term(token))
+
+
+def _has_canonical_auth_scheme_case(text: str, index: int, scheme_length: int) -> bool:
+    return text[index:index + scheme_length] in ("Bearer", "BEARER", "Basic", "BASIC")
 
 
 def _has_authorization_header_context(text: str, index: int) -> bool:
@@ -354,7 +370,8 @@ def detect_auth_scheme_spans(text: str) -> List[Span]:
             cursor += 1
         token = text[token_start:cursor]
         authorization_context = _has_authorization_header_context(text, index)
-        if token and (authorization_context or _looks_like_token_shape(token)):
+        canonical_scheme = _has_canonical_auth_scheme_case(text, index, scheme_length)
+        if token and (authorization_context or _looks_like_token_shape(token, allow_alpha=canonical_scheme)):
             spans.append((token_start, cursor, "authorization_token"))
     return spans
 
