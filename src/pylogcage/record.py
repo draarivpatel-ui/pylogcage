@@ -10,7 +10,7 @@ from decimal import Decimal
 from pathlib import PurePath
 from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple
 
-from .config import CageConfig, is_dangerous_object_key, make_config, normalize_key_name, path_matches
+from .config import CageConfig, DEFAULT_SENSITIVE_KEY_NAMES, is_dangerous_object_key, make_config, normalize_key_name, path_matches
 from .core import sanitize_line_with_config
 
 _NODE_LIMIT = "[NodeLimit]"
@@ -91,12 +91,12 @@ def _path_child(path: Tuple[str, ...], segment: str) -> Tuple[str, ...]:
 _KEY_SEGMENT_SEPARATOR_RE = re.compile(r"[_\-. \t]+")
 
 
-def _has_sensitive_suffix(key: str, sensitive_keys) -> bool:
-    """Return whether trailing separator-delimited segments name a sensitive key, as in db_password."""
+def _has_sensitive_suffix(key: str) -> bool:
+    """Return whether trailing separator-delimited segments are a built-in sensitive name, as in db_password."""
     segments = [normalize_key_name(segment) for segment in _KEY_SEGMENT_SEPARATOR_RE.split(key)]
     segments = [segment for segment in segments if segment]
     for index in range(1, len(segments)):
-        if "".join(segments[index:]) in sensitive_keys:
+        if "".join(segments[index:]) in DEFAULT_SENSITIVE_KEY_NAMES:
             return True
     return False
 
@@ -117,8 +117,8 @@ def _key_decision(raw_key: Any, safe_key: str, path: Tuple[str, ...], config: Ca
     sensitive = (
         raw_canonical in config.sensitive_keys
         or safe_canonical in config.sensitive_keys
-        or _has_sensitive_suffix(raw_text, config.sensitive_keys)
-        or _has_sensitive_suffix(safe_key, config.sensitive_keys)
+        or _has_sensitive_suffix(raw_text)
+        or _has_sensitive_suffix(safe_key)
         or path_matches(child_path, config.redact_paths)
     )
     return False, sensitive, child_path

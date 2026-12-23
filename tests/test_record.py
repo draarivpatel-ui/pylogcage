@@ -290,6 +290,12 @@ class TestRecordKeysAndPaths(PylogcageTestCase):
     def test_additional_sensitive_key(self):
         self.assertEqual(sanitize_record({"session": "abc"}, sensitive_keys=["session"]), {"session": "[REDACTED]"})
 
+    def test_additional_sensitive_key_is_not_a_suffix(self):
+        self.assertEqual(
+            sanitize_record({"id": 1, "user_id": 2, "db_password": "abc"}, sensitive_keys=["id"]),
+            {"id": "[REDACTED]", "user_id": 2, "db_password": "[REDACTED]"},
+        )
+
     def test_drop_key(self):
         self.assertEqual(sanitize_record({"dropme": 1, "keep": 2}, drop_keys=["dropme"]), {"keep": 2})
 
