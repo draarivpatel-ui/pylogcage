@@ -139,17 +139,25 @@ def _select_nonoverlapping_spans(spans: Iterable[Span]) -> List[Span]:
         if start < end:
             unique.add((start, end, kind))
     longest_first = sorted(unique, key=lambda item: (-(item[1] - item[0]), item[0], item[2]))
+    # Selected spans never overlap, so ordered by start their ends are ordered
+    # too and only the nearest span starting before ``end`` can overlap.
     selected = []  # type: List[Span]
+    selected_starts = []  # type: List[int]
     for span in longest_first:
         start, end, _kind = span
-        overlaps = False
-        for old_start, old_end, _old_kind in selected:
-            if start < old_end and old_start < end:
-                overlaps = True
-                break
-        if not overlaps:
-            selected.append(span)
-    return sorted(selected, key=lambda item: (item[0], item[1]))
+        low, high = 0, len(selected_starts)
+        while low < high:
+            middle = (low + high) // 2
+            if selected_starts[middle] < end:
+                low = middle + 1
+            else:
+                high = middle
+        position = low
+        if position > 0 and selected[position - 1][1] > start:
+            continue
+        selected_starts.insert(position, start)
+        selected.insert(position, span)
+    return selected
 
 
 def _merge_overlapping_spans(spans: Iterable[Span]) -> List[Span]:
@@ -469,6 +477,9 @@ def _generic_candidate_start(text: str, letter_index: int) -> Optional[int]:
     for index in range(run_start, letter_index + 1):
         if _word_boundary_before(text, index):
             return index
+    if run_start < letter_index:
+        # A secret name after a separator ends a longer key, as in DB_PASSWORD.
+        return letter_index
     return None
 
 

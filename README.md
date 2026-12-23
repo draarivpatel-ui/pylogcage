@@ -101,7 +101,7 @@ safe = sanitize_record({
 
 The result is a new JSON-compatible object graph. The caller's object is not mutated. The sanitizer handles nested dictionaries, lists, tuples, sets, frozensets, bytes, bytearrays, exceptions and exception chains, exception notes, grouped exceptions, custom attributes, slotted objects, dates, decimals, UUIDs, and paths. Circular references, excessive depth, excessive key or sequence counts, and excessive total node counts fail closed.
 
-Sensitive keys are redacted by name. Additional keys and exact paths can be configured:
+Sensitive keys are redacted by name. A key that ends in a built-in secret name after `_`, `-`, `.` or a space is redacted too, for example `db_password`, but also `next_page_token` and `is_secret`. Additional keys match only as a whole name. Additional keys and exact paths can be configured:
 
 ```python
 safe = sanitize_record(
@@ -215,4 +215,4 @@ PYTHONPATH=src python3 -m unittest discover -s tests
 python3 -m build
 ```
 
-The standard-library test suite currently contains 641 tests. The project supports Python 3.9 through 3.13. Contributions must keep the runtime dependency-free and must not introduce dynamic typing syntax or standard-library modules unavailable on Python 3.9.
+The standard-library test suite currently contains 658 tests. The project supports Python 3.9 through 3.13. Contributions must keep the runtime dependency-free and must not introduce dynamic typing syntax or standard-library modules unavailable on Python 3.9.

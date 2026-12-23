@@ -278,11 +278,23 @@ class TestRecordKeysAndPaths(PylogcageTestCase):
     def test_sensitive_key_case_and_separator(self):
         self.assertEqual(sanitize_record({"Access-Token": "abc"}), {"Access-Token": "[REDACTED]"})
 
+    def test_sensitive_key_with_prefix_segment(self):
+        self.assertEqual(
+            sanitize_record({"db_password": "a", "STRIPE_API_KEY": "b", "auth-token": "c", "mytoken": "d", "tokens_used": 5}),
+            {"db_password": "[REDACTED]", "STRIPE_API_KEY": "[REDACTED]", "auth-token": "[REDACTED]", "mytoken": "d", "tokens_used": 5},
+        )
+
     def test_sensitive_key_control_obfuscated(self):
         self.assertEqual(sanitize_record({"pass\x00word": "abc"}), {"pass\\x00word": "[REDACTED]"})
 
     def test_additional_sensitive_key(self):
         self.assertEqual(sanitize_record({"session": "abc"}, sensitive_keys=["session"]), {"session": "[REDACTED]"})
+
+    def test_additional_sensitive_key_is_not_a_suffix(self):
+        self.assertEqual(
+            sanitize_record({"id": 1, "user_id": 2, "db_password": "abc"}, sensitive_keys=["id"]),
+            {"id": "[REDACTED]", "user_id": 2, "db_password": "[REDACTED]"},
+        )
 
     def test_drop_key(self):
         self.assertEqual(sanitize_record({"dropme": 1, "keep": 2}, drop_keys=["dropme"]), {"keep": 2})

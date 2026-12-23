@@ -25,6 +25,15 @@ def _negative_test(input_text):
 
 
 class TestRedactSecrets(PylogcageTestCase):
+    def test_many_key_value_secrets_redact_in_bounded_time(self):
+        import time
+
+        text = "password=1 " * 15000
+        started = time.perf_counter()
+        output = redact_secrets(text)
+        self.assertEqual(output, "password=" + R + " " + ("password=" + R + " ") * 14999)
+        self.assertLess(time.perf_counter() - started, 3.0)
+
     def test_benign_text_unchanged(self):
         self.assertEqual(redact_secrets("ordinary log message"), "ordinary log message")
 
@@ -222,6 +231,10 @@ _GENERIC_POSITIVE = [
     ("spaces", "token = abcdef", "token = " + R),
     ("secret_colon", "secret: abcdef", "secret: " + R),
     ("brace_stop", "token=abcdef}", "token=" + R + "}"),
+    ("prefixed_env_password", "DB_PASSWORD=abcdef", "DB_PASSWORD=" + R),
+    ("prefixed_password_json", '"user_password": "abcdef"', '"user_password": "' + R + '"'),
+    ("prefixed_token_hyphen", "auth-token: abcdef", "auth-token: " + R),
+    ("prefixed_api_key", "STRIPE_API_KEY=abcdef", "STRIPE_API_KEY=" + R),
 ]
 for _name, _input, _expected in _GENERIC_POSITIVE:
     setattr(TestRedactSecrets, "test_generic_positive_" + _name, _positive_test(_input, _expected))
@@ -234,6 +247,8 @@ _GENERIC_NEGATIVE = [
     ("tokenizer", "tokenizer=abcdef"),
     ("passwordless", "passwordless=abcdef"),
     ("embedded_token", "mytoken=abcdef"),
+    ("embedded_after_prefix", "db_mytoken=abcdef"),
+    ("leading_separator_only", "_x=abcdef"),
     ("no_separator", "token abcdef"),
 ]
 for _name, _input in _GENERIC_NEGATIVE:
