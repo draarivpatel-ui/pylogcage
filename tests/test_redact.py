@@ -25,6 +25,15 @@ def _negative_test(input_text):
 
 
 class TestRedactSecrets(PylogcageTestCase):
+    def test_many_key_value_secrets_redact_in_bounded_time(self):
+        import time
+
+        text = "password=1 " * 15000
+        started = time.perf_counter()
+        output = redact_secrets(text)
+        self.assertEqual(output, "password=" + R + " " + ("password=" + R + " ") * 14999)
+        self.assertLess(time.perf_counter() - started, 3.0)
+
     def test_benign_text_unchanged(self):
         self.assertEqual(redact_secrets("ordinary log message"), "ordinary log message")
 
