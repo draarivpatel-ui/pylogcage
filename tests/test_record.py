@@ -278,6 +278,12 @@ class TestRecordKeysAndPaths(PylogcageTestCase):
     def test_sensitive_key_case_and_separator(self):
         self.assertEqual(sanitize_record({"Access-Token": "abc"}), {"Access-Token": "[REDACTED]"})
 
+    def test_sensitive_key_with_prefix_segment(self):
+        self.assertEqual(
+            sanitize_record({"db_password": "a", "STRIPE_API_KEY": "b", "auth-token": "c", "mytoken": "d", "tokens_used": 5}),
+            {"db_password": "[REDACTED]", "STRIPE_API_KEY": "[REDACTED]", "auth-token": "[REDACTED]", "mytoken": "d", "tokens_used": 5},
+        )
+
     def test_sensitive_key_control_obfuscated(self):
         self.assertEqual(sanitize_record({"pass\x00word": "abc"}), {"pass\\x00word": "[REDACTED]"})
 

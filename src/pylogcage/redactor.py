@@ -469,6 +469,9 @@ def _generic_candidate_start(text: str, letter_index: int) -> Optional[int]:
     for index in range(run_start, letter_index + 1):
         if _word_boundary_before(text, index):
             return index
+    if run_start < letter_index:
+        # A secret name after a separator ends a longer key, as in DB_PASSWORD.
+        return letter_index
     return None
 
 

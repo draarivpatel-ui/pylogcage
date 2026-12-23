@@ -4,6 +4,7 @@ from __future__ import annotations
 import datetime as _datetime
 import math
 import os
+import re
 import uuid as _uuid
 from decimal import Decimal
 from pathlib import PurePath
@@ -87,6 +88,19 @@ def _path_child(path: Tuple[str, ...], segment: str) -> Tuple[str, ...]:
     return path + (segment,)
 
 
+_KEY_SEGMENT_SEPARATOR_RE = re.compile(r"[_\-. \t]+")
+
+
+def _has_sensitive_suffix(key: str, sensitive_keys) -> bool:
+    """Return whether trailing separator-delimited segments name a sensitive key, as in db_password."""
+    segments = [normalize_key_name(segment) for segment in _KEY_SEGMENT_SEPARATOR_RE.split(key)]
+    segments = [segment for segment in segments if segment]
+    for index in range(1, len(segments)):
+        if "".join(segments[index:]) in sensitive_keys:
+            return True
+    return False
+
+
 def _key_decision(raw_key: Any, safe_key: str, path: Tuple[str, ...], config: CageConfig) -> Tuple[bool, bool, Tuple[str, ...]]:
     """Return (drop, redact, child_path) for a mapping or attribute key."""
     raw_text = _key_text(raw_key)
@@ -103,6 +117,8 @@ def _key_decision(raw_key: Any, safe_key: str, path: Tuple[str, ...], config: Ca
     sensitive = (
         raw_canonical in config.sensitive_keys
         or safe_canonical in config.sensitive_keys
+        or _has_sensitive_suffix(raw_text, config.sensitive_keys)
+        or _has_sensitive_suffix(safe_key, config.sensitive_keys)
         or path_matches(child_path, config.redact_paths)
     )
     return False, sensitive, child_path
