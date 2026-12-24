@@ -1,8 +1,9 @@
 """Linear time terminal-sequence stripping and CWE-117 line sanitization."""
 from __future__ import annotations
 
+import re
 import unicodedata
-from typing import Iterable, List, Optional, Sequence, Tuple
+from typing import List, Optional, Sequence
 
 from .errors import INVALID_INPUT, LogCageError, LogCageInputError, invalid_options
 
@@ -14,6 +15,7 @@ MAX_MARKER_LENGTH = 64
 
 _SEQUENCE_START_C1 = frozenset((0x90, 0x98, 0x9B, 0x9D, 0x9E, 0x9F))
 _STRING_START_C1 = frozenset((0x90, 0x98, 0x9D, 0x9E, 0x9F))
+_SEQUENCE_START_RE = re.compile("[\x1b\x90\x98\x9b\x9d-\x9f]")
 
 
 def _require_text(value: object, label: str) -> str:
@@ -174,7 +176,7 @@ def _scan_string_control(text: str, index: int, allow_bel: bool) -> int:
     return i
 
 
-def _scan_escape_sequence(text: str, index: int) -> int:
+def scan_escape_sequence(text: str, index: int) -> int:
     """Consume one escape sequence beginning at text[index] == ESC."""
     n = len(text)
     if index + 1 >= n:
@@ -202,7 +204,7 @@ def _scan_escape_sequence(text: str, index: int) -> int:
     return index + 1
 
 
-def _scan_c1_sequence(text: str, index: int) -> int:
+def scan_c1_sequence(text: str, index: int) -> int:
     cp = ord(text[index])
     if cp == 0x9B:
         return _scan_csi(text, index + 1)
@@ -211,6 +213,19 @@ def _scan_c1_sequence(text: str, index: int) -> int:
     if cp in _STRING_START_C1:
         return _scan_string_control(text, index + 1, False)
     return index + 1
+
+
+def terminal_free_positions(text: str) -> List[int]:
+    """Return the indexes that :func:`strip_terminal_sequences` keeps."""
+    positions = []  # type: List[int]
+    start = 0
+    while True:
+        match = _SEQUENCE_START_RE.search(text, start)
+        end = match.start() if match else len(text)
+        positions.extend(range(start, end))
+        if match is None:
+            return positions
+        start = scan_escape_sequence(text, end) if text[end] == "\x1b" else scan_c1_sequence(text, end)
 
 
 def strip_terminal_sequences(text: str) -> str:
@@ -223,21 +238,9 @@ def strip_terminal_sequences(text: str) -> str:
     sequence introducers; use :func:`sanitize_log_line` for full neutralization.
     """
     text = _require_text(text, "text")
-    out = []  # type: List[str]
-    i = 0
-    n = len(text)
-    while i < n:
-        ch = text[i]
-        cp = ord(ch)
-        if cp == 0x1B:
-            i = _scan_escape_sequence(text, i)
-            continue
-        if cp in _SEQUENCE_START_C1:
-            i = _scan_c1_sequence(text, i)
-            continue
-        out.append(ch)
-        i += 1
-    return "".join(out)
+    if _SEQUENCE_START_RE.search(text) is None:
+        return text
+    return "".join(text[index] for index in terminal_free_positions(text))
 
 
 def neutralize_chunks(text: str, mode: str = "escape") -> List[str]:
@@ -302,40 +305,6 @@ def truncate_preserving_escape_tokens(text: str, max_length: int, marker: str = 
         chunks.append(text[i:i + width])
         i += width
     return truncate_atomic_chunks(chunks, max_length, marker)
-
-
-def detection_view(text: str) -> Tuple[str, List[int]]:
-    """Build a control-resistant detection string and an index map.
-
-    Line-break controls retain their record-separator meaning as ``\n`` and a
-    horizontal tab remains a tab. Other unsafe control, format, noncharacter,
-    and surrogate code points are removed. This lets secret detectors see a
-    token that an attacker interrupted with a zero-width or terminal-control
-    character without erasing the line structure used by header parsers.
-    """
-    chars = []  # type: List[str]
-    mapping = []  # type: List[int]
-    for index, ch in enumerate(text):
-        cp = ord(ch)
-        if ch in ("\r", "\n", "\t"):
-            chars.append(ch)
-            mapping.append(index)
-        elif cp in (0x85, 0x2028, 0x2029):
-            chars.append("\n")
-            mapping.append(index)
-        elif is_unsafe_control_or_format_char(ch):
-            continue
-        else:
-            chars.append(ch)
-            mapping.append(index)
-    return "".join(chars), mapping
-
-
-def map_detection_span(mapping: Sequence[int], start: int, end: int) -> Tuple[int, int]:
-    """Map a half-open detection-string span back to original coordinates."""
-    if start >= end:
-        return (mapping[start], mapping[start]) if start < len(mapping) else (0, 0)
-    return mapping[start], mapping[end - 1] + 1
 
 
 def sanitize_line_chunks(text: str, mode: str = "escape") -> List[str]:

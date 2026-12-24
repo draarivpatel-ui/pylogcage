@@ -13,6 +13,7 @@ from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Seque
 from .config import CageConfig, DEFAULT_SENSITIVE_KEY_NAMES, is_dangerous_object_key, make_config, normalize_key_name, path_matches
 from .core import sanitize_line_with_config
 from .redactor import PIIFlags, redact_control_insensitive
+from .views import build_view, view_needed
 
 _NODE_LIMIT = "[NodeLimit]"
 _DEPTH_LIMIT = "[MaxDepth]"
@@ -109,16 +110,20 @@ def _key_decision(raw_key: Any, safe_key: str, path: Tuple[str, ...], config: Ca
         return True, False, path
     raw_canonical = normalize_key_name(raw_text)
     safe_canonical = normalize_key_name(safe_key)
+    visible_text = build_view(raw_text).text if view_needed(raw_text) else raw_text
+    names = {raw_canonical, safe_canonical, normalize_key_name(visible_text)}
     canonical = safe_canonical or raw_canonical
+    if visible_text != raw_text:
+        canonical = normalize_key_name(visible_text) or canonical
     child_path = _path_child(path, canonical)
-    if raw_canonical in config.drop_keys or safe_canonical in config.drop_keys:
+    if not names.isdisjoint(config.drop_keys):
         return True, False, child_path
     if path_matches(child_path, config.drop_paths):
         return True, False, child_path
     sensitive = (
-        raw_canonical in config.sensitive_keys
-        or safe_canonical in config.sensitive_keys
+        not names.isdisjoint(config.sensitive_keys)
         or _has_sensitive_suffix(raw_text)
+        or _has_sensitive_suffix(visible_text)
         or _has_sensitive_suffix(safe_key)
         or path_matches(child_path, config.redact_paths)
     )
