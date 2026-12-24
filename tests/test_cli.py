@@ -10,6 +10,25 @@ from pylogcage.audit import MAX_AUDIT_FILE_BYTES
 from helpers import PylogcageTestCase, run_cli
 
 
+class TestCliHelp(PylogcageTestCase):
+    def test_help_describes_commands_and_options_without_terminal_escapes(self):
+        cases = (
+            ([], ("sanitize stdin line by line", "audit a log file or stdin")),
+            (["sanitize"], ("--strip", "--escape", "escape unsafe characters visibly",
+                            "--no-redact", "disable secret redaction")),
+            (["audit"], ("--json", "emit machine-readable JSON", "source", "regular file path, or '-' for stdin")),
+        )
+        for command, phrases in cases:
+            with self.subTest(command=command):
+                result = run_cli(command + ["--help"])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn(b"\x1b", result.stdout + result.stderr)
+                # argparse wraps descriptions to the terminal width.
+                help_text = " ".join(result.stdout.decode("utf-8").split())
+                for phrase in phrases:
+                    self.assertIn(phrase, help_text)
+
+
 class TestCliSanitize(PylogcageTestCase):
     def test_version(self):
         result = run_cli(["--version"])
