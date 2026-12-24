@@ -82,7 +82,8 @@ class SecretFormTests(unittest.TestCase):
         handler.setFormatter(logging.Formatter("%(message)s %(password)s %(user)s"))
         logger = logging.Logger("secret-forms")
         logger.addHandler(handler)
-        logger.warning("hi", extra={"password": SECRET, "user": "bob"})
+        fields = {"msg": "hi", "levelno": logging.WARNING, "password": SECRET, "user": "bob"}
+        logger.handle(logging.makeLogRecord(fields))
         self.assertEqual(stream.getvalue(), "hi [REDACTED] bob\n")
 
     def test_time_stays_near_linear(self):
