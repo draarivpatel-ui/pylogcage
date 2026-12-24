@@ -20,6 +20,7 @@ In these cases a secret could stay readable. Look again at logs that hold one of
 ### Changed
 
 - The detectors of 1.1.1 are unchanged. The new ones run beside them and only add redactions.
+- Lines that hold a secret take two to three times as long as before. Other lines take about 1.3 times as long.
 - `redact_secrets` with the default replacement changes nothing in a text that it redacted before.
 - `Authorization: [...]` gives `Authorization: [REDACTED]`, without a doubled bracket.
 
