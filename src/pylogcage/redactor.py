@@ -380,6 +380,10 @@ def detect_auth_scheme_spans(text: str) -> List[Span]:
         cursor = found.end()
         token = found.group(0)
         authorization_context = _has_authorization_header_context(text, index)
+        if not authorization_context and "](" in token:
+            # The rest is the address of a link: [Basic Tutorial](https://a.test/1).
+            token = token[:token.index("](")]
+            cursor = token_start + len(token)
         canonical_scheme = opening is None and _has_canonical_auth_scheme_case(text, index, scheme_length)
         # Without a header the first part must look like a token: [basic setup](https://a.test/1) is none.
         first_part = token if _NUMBERED_TOKEN_RE.match(token) else _PLAIN_TOKEN_RE.match(token).group(0)

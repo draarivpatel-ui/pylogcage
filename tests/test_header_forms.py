@@ -48,6 +48,7 @@ class HeaderFormTests(unittest.TestCase):
             ("(Authorization: Bearer " + V + ").", "(Authorization: Bearer " + R + ")."),
         )
         self.check(('-H "Authorization: JWT ' + V + '" https://a.test/v5/profile/', '-H "Authorization: JWT ' + R + '" https://a.test/v5/profile/'))
+        self.check(("[Basic Tutorial](https://a.test/basics/1)", "[Basic " + R + "](https://a.test/basics/1)"))
         self.assertKept("[basic setup](https://a.test/docs/8/basic-setup)", "Authorization: Bearer <token>`, or `x`", "Basic auth(user) is on", "bearer of: news", "Basic auth(s)")
 
     def test_name_behind_a_scheme(self):
