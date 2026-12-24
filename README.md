@@ -4,19 +4,13 @@
 
 ## Install
 
-PyPI publication is pending final review. The package name `pylogcage` was verified as unclaimed before release preparation, but it is not installable from PyPI until the first trusted publication is made. Until then, install from the public GitHub repository or use a source checkout:
-
 ```bash
-python3 -m pip install git+https://github.com/draarivpatel-ui/pylogcage.git
+python3 -m pip install pylogcage
 ```
 
-For local development:
+For a source checkout, use `python3 -m pip install .`.
 
-```bash
-python3 -m pip install .
-```
-
-For use directly from a source checkout:
+To run the tests from a source checkout:
 
 ```bash
 PYTHONPATH=src python3 -m unittest discover -s tests
