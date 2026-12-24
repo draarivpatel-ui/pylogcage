@@ -2,23 +2,26 @@
 
 All notable changes to this project are listed here. Versions follow Semantic Versioning.
 
-## Unreleased
+## [1.1.2] - 2026-12-24
 
 ### Security
 
 In these cases a secret could stay readable. Look again at logs that hold one of them, and replace the secret:
 
 - An `Authorization` header with the credential in quotes behind the scheme, for example `Authorization: Token "..."`, or in brackets behind `Bearer`.
-- A `Bearer` or `Basic` token that holds a sign such as `|`, for example `Bearer 12|...` as Laravel Sanctum makes them. Only the part in front of the sign was redacted.
-- An `Authorization` header with a name in front of the credential, for example `Authorization: Token user: ...`. The name was redacted instead.
-- An unquoted value that holds or starts with a bracket, for example `password=ab]cd`. The rest behind the bracket stayed.
+- A `Bearer` or `Basic` token that holds a sign such as `|`, for example `Bearer 12|...` as Laravel Sanctum makes them.
+- An `Authorization` header with a name in front of the credential, for example `Authorization: Token user: ...`. Only the name was redacted.
+- `Digest` parameters over more than one line, when the next line starts with a blank.
+- An unquoted value that goes on behind a bracket, for example `password=ab]cd`.
 - A key name as the value of another one: `token: password: ...`.
-- A value on the line below its name where the line break is written out as `\n`, `Digest` parameters over more than one line, and a terminal code that is cut off right in front of `:` or `=`.
+- A value in quotes on the line below its name, when the line break is written out as `\n`.
 - Text that is percent-encoded, for example an address inside another address: `?next=https%3A%2F%2Fa.test%2F%3Ftoken%3D...`.
 
 ### Changed
 
-- `Authorization: [...]` gives `Authorization: [REDACTED]`, without a doubled bracket. A second pass, as with the filter and the formatter together, no longer doubles it either.
+- The detectors of 1.1.1 are unchanged. The new ones run beside them and only add redactions.
+- `redact_secrets` with the default replacement changes nothing in a text that it redacted before.
+- `Authorization: [...]` gives `Authorization: [REDACTED]`, without a doubled bracket.
 
 ## [1.1.1] - 2026-12-24
 

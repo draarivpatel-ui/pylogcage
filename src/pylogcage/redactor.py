@@ -4,7 +4,7 @@ from __future__ import annotations
 import base64
 import re
 from dataclasses import dataclass
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Dict, Iterable, List, Match, Optional, Sequence, Tuple
 
 from .errors import LogCageInputError, invalid_options
 from .sanitizer import (
@@ -13,18 +13,7 @@ from .sanitizer import (
     terminal_free_positions,
     validate_marker,
 )
-from .views import (
-    PARAMETERS,
-    START,
-    WHOLE,
-    View,
-    add_boundary_hints,
-    build_decoded_view,
-    build_view,
-    has_encoded_text,
-    original_span,
-    view_needed,
-)
+from .views import PARAMETERS, START, WHOLE, View, add_boundary_hints, build_decoded_view, build_view, has_encoded_text, original_span, view_needed
 
 MAX_EXTRA_SECRETS = 64
 MAX_EXTRA_SECRET_LENGTH = 4096
@@ -204,6 +193,13 @@ def _plain_view(text: str, positions: Sequence[int], line_break: str = "\n", oth
 
 def _detection_views(text: str, positions: Sequence[int], hint_digits: bool, include_raw: bool) -> List[Tuple[View, bool]]:
     """Return the views to search, each with whether its lines are still apart."""
+    views = _views_of_text(text, positions, hint_digits, include_raw)
+    if has_encoded_text(text):
+        views.append((build_decoded_view(text), True))
+    return views
+
+
+def _views_of_text(text: str, positions: Sequence[int], hint_digits: bool, include_raw: bool) -> List[Tuple[View, bool]]:
     views = []  # type: List[Tuple[View, bool]]
     everything = range(len(text))
     for places in (positions, everything) if include_raw and len(positions) < len(text) else (positions,):
@@ -222,8 +218,6 @@ def _detection_views(text: str, positions: Sequence[int], hint_digits: bool, inc
                 views.append((candidate, True))
         if not view.removed:
             break
-    if has_encoded_text(text):
-        views.append((build_decoded_view(text), True))
     return views
 
 
@@ -303,6 +297,10 @@ def detect_url_userinfo_spans(text: str) -> List[Span]:
     return spans
 
 
+def _is_bearer_token_char(cp: int) -> bool:
+    return _is_ascii_alnum(cp) or cp in (45, 46, 95, 126, 43, 47, 61)
+
+
 _AUTH_PROSE_TERMS = frozenset((
     "authentication", "authorization", "credentials", "header", "headers",
     "protocol", "protocols", "scheme", "schemes", "security", "securities",
@@ -354,13 +352,6 @@ def _has_authorization_header_context(text: str, index: int) -> bool:
 _AUTH_SCHEME_CANDIDATE_RE = re.compile(r"(?<![A-Za-z0-9_])(?:bearer|basic)[ \t]", re.IGNORECASE | re.ASCII)
 
 
-# Some servers use other signs too, for example 12|abc. They count between two parts of the token.
-_BEARER_TOKEN_RE = re.compile(r"[A-Za-z0-9._~+/=-]+(?:[!#$%()*:<>?@\[\]^`{|}]+[._~+/=-]*[A-Za-z0-9][A-Za-z0-9._~+/=-]*)*")
-_PLAIN_TOKEN_RE = re.compile(r"[A-Za-z0-9._~+/=-]+")
-_NUMBERED_TOKEN_RE = re.compile(r"[0-9]+\|")
-_PLACEHOLDER_RE = re.compile(r"[<{][A-Za-z _-]*[>}]")
-
-
 def detect_auth_scheme_spans(text: str) -> List[Span]:
     spans = []  # type: List[Span]
     n = len(text)
@@ -370,26 +361,13 @@ def detect_auth_scheme_spans(text: str) -> List[Span]:
         cursor = index + scheme_length
         while cursor < n and text[cursor] in " \t":
             cursor += 1
-        opening = _OPENING_QUOTE_RE.match(text, cursor)
-        if opening is not None:
-            cursor = opening.end()
         token_start = cursor
-        found = _BEARER_TOKEN_RE.match(text, cursor)
-        if found is None:
-            continue
-        cursor = found.end()
-        token = found.group(0)
+        while cursor < n and _is_bearer_token_char(ord(text[cursor])):
+            cursor += 1
+        token = text[token_start:cursor]
         authorization_context = _has_authorization_header_context(text, index)
-        if not authorization_context and "](" in token:
-            # The rest is the address of a link: [Basic Tutorial](https://a.test/1).
-            token = token[:token.index("](")]
-            cursor = token_start + len(token)
-        canonical_scheme = opening is None and _has_canonical_auth_scheme_case(text, index, scheme_length)
-        # Without a header the first part must look like a token: [basic setup](https://a.test/1) is none.
-        first_part = token if _NUMBERED_TOKEN_RE.match(token) else _PLAIN_TOKEN_RE.match(token).group(0)
-        if authorization_context or _looks_like_token_shape(first_part, allow_alpha=canonical_scheme):
-            if opening is not None:
-                cursor = _quoted_value_end(text, token_start, len(opening.group(1)), opening.group(2))[0]
+        canonical_scheme = _has_canonical_auth_scheme_case(text, index, scheme_length)
+        if token and (authorization_context or _looks_like_token_shape(token, allow_alpha=canonical_scheme)):
             spans.append((token_start, cursor, "authorization_token"))
     return spans
 
@@ -450,29 +428,14 @@ def detect_cookie_spans(text: str, replacement: str = "") -> List[Span]:
 
 
 _LINE_END_RE = re.compile(r"[\r\n]")
-# A line break or tab, also when it is written out as text, and blanks with at most one of them.
-_LINE_BREAK = r"(?:\r\n?|\n|(?:\\+[rnt])+)"
-_LINE_GAP = r"[ \t]*(?:" + _LINE_BREAK + r"[ \t]*)?"
-_NEXT_LINE_RE = re.compile(r"[ \t]*" + _LINE_BREAK + r"[ \t]*")
-# A field of its own, for example the next header or the next line of YAML.
-_FIELD_RE = re.compile(r"(?:\\*[\"'])?[A-Za-z][A-Za-z0-9_.-]{0,64}(?:\\*[\"'])?[ \t]*(?::|=(?![=\s]|\Z))")
 _COOKIE_SEPARATOR_RE = re.compile(r"(?:\\*[\"'])?[ \t\r\n]*(?:=>|:)[ \t\r\n]*(?:[bBuU]{1,2}(?=\\*[\"']))?")
 _AFTER_HEADER_VALUE_RE = re.compile(r"(?![\\\"' \t]*;)[ \t]*(?=[,}\]):\\\"'\r\n]|\Z)")
 _AUTH_HEADER_RE = re.compile(
-    r"(?<![A-Za-z0-9])authorization(?:\\*[\"'])?\]?" + _LINE_GAP + r"(?:=>|:=|[:=])[ \t]*(?P<gap>" + _LINE_BREAK + r"[ \t]*)?"
-    r"(?P<bracket>[\[(]?)(?:[bBuU]{1,2}(?=\\*[\"']))?",
+    r"(?<![A-Za-z0-9])authorization(?:\\*[\"'])?\]?[ \t]*(?:=>|:=|[:=])[ \t]*[\[(]?(?:[bBuU]{1,2}(?=\\*[\"']))?",
     re.IGNORECASE | re.ASCII,
 )
 _AUTH_SCHEME_RE = re.compile(r"([A-Za-z][A-Za-z0-9-]*)[ \t]+")
 _AUTH_CREDENTIAL_RE = re.compile(r"[^\s\"',;\\]+")
-# A name with a value behind it: id: x or id = x.
-_AUTH_NAME_RE = re.compile(r"[A-Za-z]{1,24}(?:[_-][A-Za-z]{1,24}){0,4}(?:[ \t]*[:=])+(?=[ \t]*[^\s,;:=])")
-_AUTH_LONE_SCHEME_RE = re.compile(r"(?:bearer|basic|token|api-?key|key|jwt|dpop|negotiate|ntlm|bot)[ \t]*", re.IGNORECASE)
-_AUTH_FOLDED_PARAMETER_RE = re.compile(r"(?:\r\n?|\n|(?:\\+[rn])+)[ \t]+[A-Za-z][A-Za-z0-9_-]{0,64}[ \t]*=")
-_ALNUM_RE = re.compile(r"[A-Za-z0-9]")
-# Words that are no credential although they hold a symbol.
-_ORDINARY_WORD_RE = re.compile(r"[A-Za-z]*|[A-Z]?[a-z]+-[A-Z]?[a-z]+")
-_BRACKETS = {"[": "]", "(": ")", "{": "}", "<": ">"}
 _AUTH_TOKEN_SCHEMES = frozenset((
     "token", "apikey", "api-key", "key", "jwt", "dpop", "negotiate", "ntlm", "hmac", "bot",
     "sso-key", "splunk", "sharedkey", "sharedkeylite", "sharedaccesssignature", "privatetoken",
@@ -496,110 +459,7 @@ def _header_value_end(text: str, start: int) -> int:
     return len(text)
 
 
-def _parameter_list_end(text: str, end: int) -> int:
-    """Return the end of a parameter list that can go on in the next line, which then starts with a blank."""
-    while True:
-        last = end - 1
-        while last >= 0 and text[last] in " \t":
-            last -= 1
-        following = _AUTH_FOLDED_PARAMETER_RE.match(text, end) if last >= 0 and text[last] == "," else None
-        if following is None:
-            return end
-        end = _header_value_end(text, following.end())
-
-
-def _is_credential(word: str) -> bool:
-    """Stricter than the token shape, for text that is not directly behind the header name or a known scheme."""
-    if not _looks_like_token_shape(word):
-        return False
-    word = word[:4096].rstrip("!(),.:;?[]{}")
-    return len(word) >= 24 or not _ORDINARY_WORD_RE.fullmatch(word)
-
-
-def _next_line_value(text: str, index: int) -> int:
-    """Return where a value on the next line starts, or -1. In doubt a word there is no value."""
-    gap = _NEXT_LINE_RE.match(text, index)
-    if gap is None or _FIELD_RE.match(text, gap.end()):
-        return -1
-    if _OPENING_QUOTE_RE.match(text, gap.end()):
-        return gap.end()
-    word = _AUTH_CREDENTIAL_RE.match(text, gap.end())
-    return gap.end() if word and _is_credential(word.group(0)) else -1
-
-
-def _header_credential_spans(text: str, start: int, end: int, known: bool, names: bool,
-                             replacement: str) -> List[Tuple[int, int]]:
-    """Return the credential at start. Signs and names in front of it are passed over.
-
-    ``known`` says that a known scheme is in front of it, so any word counts.
-    ``names`` is off in a view where a name could come from another line.
-    """
-    spans = []  # type: List[Tuple[int, int]]
-    # A name in the row that is redacted if no credential follows: one that looks like a credential, or the first.
-    fallback = None  # type: Optional[Tuple[int, int]]
-    fallback_is_credential = False
-    looked_at = -1
-    word_end = -1
-    found = False
-    cursor = start
-    while cursor < end:
-        if replacement and text.startswith(replacement, cursor):
-            found = True
-            break
-        opening = _OPENING_QUOTE_RE.match(text, cursor, end)
-        if opening is not None:
-            value_start = opening.end()
-            value_end = min(_quoted_value_end(text, value_start, len(opening.group(1)), opening.group(2))[0], end)
-            first = _AUTH_CREDENTIAL_RE.match(text, value_start, value_end)
-            if known:
-                found = first is not None and _ALNUM_RE.search(first.group(0)) is not None
-            else:
-                found = any(_is_credential(word.group(0)) for word in _AUTH_CREDENTIAL_RE.finditer(text, value_start, value_end))
-            if found:
-                spans.append((value_start, value_end))
-            break
-        if cursor >= word_end:
-            word = _AUTH_CREDENTIAL_RE.match(text, cursor, end)
-            if word is None:
-                break
-            word_end = word.end()
-        if text[cursor] in ":=" and names:
-            cursor += 2 if text.startswith("=>", cursor) else 1
-        else:
-            name = _AUTH_NAME_RE.match(text, cursor, end) if names else None
-            if name is not None:
-                if looked_at != word_end and not fallback_is_credential:
-                    looked_at = word_end
-                    fallback_is_credential = _looks_like_token_shape(text[cursor:word_end])
-                    if fallback is None or fallback_is_credential:
-                        fallback = (cursor, word_end)
-                cursor = name.end()
-            else:
-                found = _looks_like_token_shape(text[cursor:word_end])
-                if not known and not found:
-                    break
-                spans.append((cursor, word_end))
-                if found:
-                    fallback = None
-                # In x: y the first word can be a name that is unclear, so look at the second one too.
-                following = word_end
-                if text[word_end - 1] not in ":=":
-                    while following < end and text[following] in " \t":
-                        following += 1
-                    if following == word_end or text[following:following + 1] not in (":", "="):
-                        break
-                if not names or following >= end:
-                    break
-                known = found = False
-                cursor = following
-        while cursor >= word_end and cursor < end and text[cursor] in " \t":
-            cursor += 1
-    if not found and fallback is not None and (known or fallback_is_credential):
-        spans.append(fallback)
-    return spans
-
-
-def detect_authorization_header_spans(text: str, line_breaks_kept: bool = True, replacement: str = "") -> List[Span]:
+def detect_authorization_header_spans(text: str, line_breaks_kept: bool = True) -> List[Span]:
     """Find credentials in an authorization header for schemes other than Bearer and Basic.
 
     Digest and similar schemes carry parameters up to the end of the line. In a
@@ -611,12 +471,6 @@ def detect_authorization_header_spans(text: str, line_breaks_kept: bool = True, 
         start = match.end()
         if match.start() < covered_through:
             continue
-        bracket = match.group("bracket")
-        bracket_at = match.start("bracket")
-        if replacement and text.startswith(replacement, bracket_at):
-            continue
-        if match.group("gap") and _FIELD_RE.match(text, bracket_at):
-            continue
         opening = _OPENING_QUOTE_RE.match(text, start)
         if opening is not None:
             start = opening.end()
@@ -624,58 +478,28 @@ def detect_authorization_header_spans(text: str, line_breaks_kept: bool = True, 
         else:
             end = _header_value_end(text, start)
         covered_through = end
-
-        def add(credentials: Sequence[Tuple[int, int]]) -> None:
-            for first, last in credentials:
-                if opening is None and bracket and last - 1 > first and text[last - 1] == _BRACKETS[bracket]:
-                    # [x] goes as a whole, because the mask itself can have brackets.
-                    whole = bracket == "[" and first == bracket_at + 1
-                    first, last = (bracket_at, last) if whole else (first, last - 1)
-                spans.append((first, last, "authorization_token"))
-
         scheme = _AUTH_SCHEME_RE.match(text, start, end)
         name = scheme.group(1).lower() if scheme else ""
-        if line_breaks_kept and (scheme is None or scheme.end() == end):
-            if opening is None and text[start:min(end, start + 32)].strip().lower() in _AUTH_PARAMETER_SCHEMES:
-                folded = _AUTH_FOLDED_PARAMETER_RE.match(text, end)
-                if folded is not None:
-                    covered_through = _parameter_list_end(text, _header_value_end(text, folded.end()))
-                    spans.append((_NEXT_LINE_RE.match(text, end).end(), covered_through, "authorization_token"))
-                    continue
-            elif _AUTH_LONE_SCHEME_RE.fullmatch(text, start, end):
-                value_start = _next_line_value(text, end)
-                if value_start >= 0:
-                    quoted = _OPENING_QUOTE_RE.match(text, value_start)
-                    if quoted is not None:
-                        value_start = quoted.end()
-                        value_end = _quoted_value_end(text, value_start, len(quoted.group(1)), quoted.group(2))[0]
-                    else:
-                        value_end = _AUTH_CREDENTIAL_RE.match(text, value_start).end()
-                    spans.append((value_start, value_end, "authorization_token"))
-                    continue
         if name in ("bearer", "basic"):
             if opening is not None and scheme.end() < end:
                 spans.append((scheme.end(), end, "authorization_token"))
-            elif text[scheme.end():scheme.end() + 1] in _BRACKETS and not _PLACEHOLDER_RE.match(text, scheme.end()):
-                add(_header_credential_spans(text, scheme.end(), end, False, line_breaks_kept, replacement))
             continue
         if (line_breaks_kept or opening is not None) and scheme and (
             (name in _AUTH_PARAMETER_SCHEMES and text.find("=", scheme.end(), end) >= 0)
             or _AUTH_QUOTED_PARAMETER_RE.match(text, scheme.end(), end)
         ):
-            if opening is None:
-                covered_through = _parameter_list_end(text, end)
-            spans.append((scheme.end(), covered_through, "authorization_token"))
+            spans.append((scheme.end(), end, "authorization_token"))
             continue
-        if scheme:
-            credentials = _header_credential_spans(text, scheme.end(), end, name in _AUTH_TOKEN_SCHEMES, line_breaks_kept, replacement)
-            if credentials or (replacement and text.startswith(replacement, scheme.end())):
-                add(credentials)
-                continue
-        elif opening is not None:
+        credential = _AUTH_CREDENTIAL_RE.match(text, scheme.end(), end) if scheme else None
+        if credential and (name in _AUTH_TOKEN_SCHEMES or _looks_like_token_shape(credential.group(0))):
+            spans.append((credential.start(), credential.end(), "authorization_token"))
+            continue
+        if scheme is None and opening is not None:
             spans.append((start, end, "authorization_token"))
             continue
-        add(_header_credential_spans(text, start, end, False, line_breaks_kept, replacement))
+        credential = _AUTH_CREDENTIAL_RE.match(text, start, end)
+        if credential and _looks_like_token_shape(credential.group(0)):
+            spans.append((credential.start(), credential.end(), "authorization_token"))
     return spans
 
 
@@ -705,7 +529,7 @@ for _canonical_key in _GENERIC_SECRET_KEYS:
 # Text often holds a value that was quoted by JSON inside JSON, by a Python repr
 # or by a Ruby or PHP dump: {\\"password\\":\\"x\\"}, b'password': b'x', "password"=>"x".
 _STRING_PREFIX = r"(?:[bBuUrRfF]{1,2}(?=\\*[\"']))?"
-_ANY_SEPARATOR = r"(?:\\*[\"'])?\]?" + _LINE_GAP + r"(?:=>|:=|={1,3}|:)[ \t]*"
+_ANY_SEPARATOR = r"(?:\\*[\"'])?\]?[ \t]*(?:=>|:=|={1,3}|:)[ \t]*"
 _KEY_VALUE_SEPARATOR_RE = re.compile(
     _ANY_SEPARATOR + r"(?P<list>[\[(][ \t]*(?=(?:[bBuUrRfF]{1,2})?\\*[\"']))?" + _STRING_PREFIX
 )
@@ -742,26 +566,6 @@ def _quoted_value_end(text: str, start: int, level: int, quote: str) -> Tuple[in
             cursor += 1
         elif run % 2:
             cursor += 1
-
-
-# An unquoted value. A closing bracket ends it only where the text around it goes on: f(password=x).then()
-_UNQUOTED_VALUE_RE = re.compile(
-    r"\$\{[^\x00-\x20,;&\"'}]*"
-    r"|(?:[^\x00-\x20,;&\"'\[)\]}>]+|\[(?![\"'])|[)\]}>]+(?![\x00-\x20,;&\"'.:$`|\\(\[{<)\]}>]|\Z)(?!(?<=\})@))+"
-)
-_SIGN_AHEAD_RE = re.compile(r"[ \t]*[:=]")
-
-
-def _resume_after_value(text: str, start: int, end: int, resume: int) -> int:
-    """Return where to go on behind a value. If a sign follows, its last word is a key name, so it is read again."""
-    if text[end - 1] in ":=":
-        end -= 1
-    elif not _SIGN_AHEAD_RE.match(text, resume):
-        return resume
-    index = end
-    while index > start and (_is_ascii_alnum(ord(text[index - 1])) or text[index - 1] in "_-"):
-        index -= 1
-    return index
 
 
 def _match_generic_secret_key(text: str, index: int) -> Optional[int]:
@@ -806,8 +610,9 @@ def _generic_candidate_start(text: str, letter_index: int) -> Optional[int]:
     return None
 
 
-def detect_generic_key_value_spans(text: str, replacement: str = "") -> List[Span]:
+def detect_generic_key_value_spans(text: str) -> List[Span]:
     spans = []  # type: List[Span]
+    n = len(text)
     covered_through = -1
     for match in _GENERIC_KEY_LETTER_RE.finditer(text):
         index = _generic_candidate_start(text, match.start())
@@ -820,9 +625,6 @@ def detect_generic_key_value_spans(text: str, replacement: str = "") -> List[Spa
         if separator is None:
             continue
         cursor = separator.end()
-        next_line = _next_line_value(text, cursor)
-        if next_line >= 0:
-            cursor = next_line
         opening = _OPENING_QUOTE_RE.match(text, cursor)
         if opening is not None:
             while opening is not None:
@@ -831,26 +633,19 @@ def detect_generic_key_value_spans(text: str, replacement: str = "") -> List[Spa
                 if value_end > value_start:
                     spans.append((value_start, value_end, "generic_secret"))
                 following = _NEXT_LIST_ITEM_RE.match(text, covered_through) if separator.group("list") else None
-                if covered_through > value_end > value_start:
-                    covered_through = _resume_after_value(text, value_start, value_end, covered_through)
                 opening = _OPENING_QUOTE_RE.match(text, following.end()) if following else None
             continue
-        if replacement and text.startswith(replacement, cursor):
-            covered_through = cursor + len(replacement)
-            continue
-        value = _UNQUOTED_VALUE_RE.match(text, cursor)
-        if value is None:
-            continue
-        value_end = value.end()
-        closing = _BRACKETS.get(text[cursor])
-        if closing is not None:
-            # A list, an object or <a placeholder> is no value, but a secret can start with a bracket.
-            word = value.group(0)[1:]
-            if not _is_credential(word):
-                continue
-            value_end += text.startswith(closing, value_end)
-        spans.append((cursor, value_end, "generic_secret"))
-        covered_through = _resume_after_value(text, cursor, value_end, value_end)
+        value_start = cursor
+        value_end = value_start
+        while value_end < n:
+            ch = text[value_end]
+            cp = ord(ch)
+            if cp <= 32 or ch in ",;&\"')]}<>[":
+                break
+            value_end += 1
+        if value_end > value_start:
+            spans.append((value_start, value_end, "generic_secret"))
+            covered_through = value_end
     return spans
 
 
@@ -1054,14 +849,330 @@ def detect_secret_spans(text: str, *, extra_secrets: Sequence[SecretValue] = (),
     spans.extend(detect_pem_spans(text))
     spans.extend(detect_url_userinfo_spans(text))
     spans.extend(detect_auth_scheme_spans(text))
-    spans.extend(detect_authorization_header_spans(text, include_cookie, replacement))
+    spans.extend(detect_authorization_header_spans(text, include_cookie))
     if include_cookie:
         spans.extend(detect_cookie_spans(text, replacement))
-    spans.extend(detect_generic_key_value_spans(text, replacement))
+    spans.extend(detect_generic_key_value_spans(text))
     spans.extend(detect_jwt_spans(text))
     spans.extend(detect_vendor_token_spans(text))
     spans.extend(detect_extra_secret_spans(text, extra_secrets))
     spans.extend(detect_pii_spans(text, pii))
+    return spans
+
+
+# Added detectors.
+#
+# They read the same views as the detectors above and only add spans to them. No
+# detector above depends on them, so they cannot make a value readable that was
+# masked without them.
+
+_ADDED_HINT_RE = re.compile(r"authorization|bearer|basic|passw|pwd|secret|token|key|ssn|session|card|cookie", re.IGNORECASE | re.ASCII)
+_SECRET_NAME = (
+    r"(?:(?:aws[_-]?)?secret[_-]?access[_-]?key|(?:access|refresh|csrf|xsrf)[_-]?token|client[_-]?secret|session[_-]?(?:id|key)|"
+    r"(?:private|access|encryption|api)[_-]?key|credit[_-]?card|pass[_-]?word|passwd|pwd|secret|token|ssn)"
+)
+# A name, also as the end of a longer one (DB_PASSWORD), its sign, and at most one line break behind the sign.
+_NAMED_VALUE_RE = re.compile(
+    r"(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))" + _SECRET_NAME + r"(\\*[\"'])?(\])?[ \t]*(=>|:=|:(?!:)|=(?!=))[ \t]*"
+    r"((?:\r\n?|\n|(?:\\+[rnt])+)[ \t]*)?([\[(][ \t]*(?=(?:[bBuUrRfF]{1,2})?\\*[\"']))?" + _STRING_PREFIX,
+    re.IGNORECASE | re.ASCII,
+)
+_NEXT_ITEM_RE = re.compile(r"[ \t]*,[ \t]*" + _STRING_PREFIX + r"(?=\\*[\"'])")
+# A closing bracket ends a value only where the text around it goes on: connect(pwd=x)
+_UNQUOTED_VALUE_RE = re.compile(
+    r"(?:[^\x00-\x20,;&\"')\]}>]+|[)\]}>]+(?![\x00-\x20,;&\"'.:$`|\\(\[{<)\]}>]|(?<=\})@|\Z))+"
+)
+_NAME_AS_VALUE_RE = re.compile(r"(?:[A-Za-z0-9_-]*[_-])?" + _SECRET_NAME + r"\Z", re.IGNORECASE | re.ASCII)
+# What follows a quote that ends the text around a name: {"prompt":"PWD:","ok":true}
+_BEHIND_CLOSING_QUOTE_RE = re.compile(r"[ \t]*(?:[,;:}\])\r\n]|\\+[nr\"']|\Z)")
+_NO_SECRET_RE = re.compile(
+    r"(?:true|false|null|none|nil|undefined|yes|no|str|string|bytes|int|number|bool|boolean|any|-?[0-9]{1,2}|<[A-Za-z ._-]*>?|"
+    r"\$[({].*|[A-Za-z_][A-Za-z_.]*\(\))\Z", re.IGNORECASE | re.ASCII | re.DOTALL,
+)
+_ONLY_SIGNS_RE = re.compile(r"[\[\](){}<>\\|.*?+:=-]*\Z")
+_CALL_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*\(")
+_SPACED_EQUALS_RE = re.compile(r"[ \t]=[ \t]+\Z")
+_JSON_NUMBER_RE = re.compile(r"-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?\Z")
+_FOLDER_RE = re.compile(r"[\\/~]|[A-Za-z]:[\\/]")
+_BACKSLASHES_RE = re.compile(r"\\*")
+_BLANKS_RE = re.compile(r"[ \t]*")
+_CLOSING_BRACKETS = {"[": "]", "(": ")", "{": "}"}
+_TWO_WORDS_RE = re.compile(r"[A-Z]?[a-z]+-[A-Z]?[a-z]+\Z")
+_CODE_NAME_RE = re.compile(r"[A-Za-z_]+(?:\??\.[A-Za-z_]+)+\Z")
+_CODE_WORD_RE = re.compile(
+    r"(?:^|\.)(?:req|request|res|response|headers?|config|options|env|ctx|context|event|process|this|self)(?:\??\.|\Z)"
+)
+
+
+def _names_a_secret(word: str) -> bool:
+    if len(word) > 24 or not re.match(r"[A-Za-z_-]+\Z", word):
+        return False
+    starts = [0] + [match.end() for match in re.finditer("-", word)]
+    return any(_match_generic_secret_key(word, index) == len(word) for index in starts)
+
+
+def _next_character(text: str, index: int) -> str:
+    end = _BLANKS_RE.match(text, index).end()
+    return text[end:end + 1]
+
+
+def _looks_like_credential(text: str, start: int, stop: int) -> bool:
+    """Stricter than the shape of a token. Everything unclear counts as a credential."""
+    token = text[start:stop]
+    if not _looks_like_token_shape(token):
+        return False
+    word = token.rstrip("!(),.:;?[]{}")
+    if len(word) > 64:
+        return True
+    if _names_a_secret(word) and _next_character(text, stop) in (":", "="):
+        return False
+    if _CODE_NAME_RE.match(word) and _CODE_WORD_RE.search(word):
+        return False
+    return len(word) >= 24 or not (re.match(r"[A-Za-z]*\Z", word) or _TWO_WORDS_RE.match(word))
+
+
+def _credential_end(text: str, index: int, end: int) -> int:
+    match = _AUTH_CREDENTIAL_RE.match(text, index, end) if index < end else None
+    return match.end() if match else -1
+
+
+def _has_credential(text: str, start: int, end: int) -> bool:
+    return any(_looks_like_credential(text, match.start(), match.end()) for match in _AUTH_CREDENTIAL_RE.finditer(text, start, end))
+
+
+def _added_quoted_end(text: str, opening: Match[str]) -> int:
+    """Return the end of a quoted value, or -1 if the quote ends the text around it."""
+    start = opening.end()
+    if _BEHIND_CLOSING_QUOTE_RE.match(text, start):
+        return -1
+    end, _resume = _quoted_value_end(text, start, len(opening.group(1)), opening.group(2))
+    if opening.group(2) == "'":
+        # A single quote in a JSON string does not go on into the next string.
+        at = text.find('"', start, end)
+        while at >= 0:
+            if text[at - 1] != "\\" and _BEHIND_CLOSING_QUOTE_RE.match(text, at + 1):
+                return at
+            at = text.find('"', at + 1, end)
+    return end
+
+
+def _is_no_secret(text: str, start: int, end: int, quoted_name: bool) -> bool:
+    """Return whether an unquoted value is a list, an object, a variable, a yes or no, or another name."""
+    value = text[start:min(end, start + 256)]
+    if _NO_SECRET_RE.match(value) or _ONLY_SIGNS_RE.match(value):
+        return True
+    if quoted_name and _JSON_NUMBER_RE.match(value):
+        return True
+    following = _next_character(text, end)
+    if value[-1] in ":=":
+        if following in ("'", '"', "\\") or _NAME_AS_VALUE_RE.match(value[:-1]):
+            return True
+    elif following in (":", "=") and _NAME_AS_VALUE_RE.match(value):
+        return True
+    closing = _CLOSING_BRACKETS.get(value[0])
+    return (closing is not None and text[end:end + 1] != closing and closing not in value
+            and not _looks_like_credential(text, start + 1, end))
+
+
+def _named_value_spans(text: str, replacement: str) -> List[Span]:
+    spans = []  # type: List[Span]
+    covered = 0
+    for match in _NAMED_VALUE_RE.finditer(text):
+        start = match.end()
+        if start < covered:
+            continue
+        name_quote, bracket, sign, line_break, is_list = match.groups()
+        opening = _OPENING_QUOTE_RE.match(text, start)
+        is_folder = match.group(0)[:4].lower().startswith("pwd") and _FOLDER_RE.match(text, opening.end() if opening else start)
+        if is_folder or (replacement and text.startswith(replacement, start)):
+            continue
+        if opening is not None:
+            while opening is not None:
+                end = _added_quoted_end(text, opening)
+                behind = _BACKSLASHES_RE.match(text, end).end() + 1 if end >= 0 else -1
+                # The next line can hold a name of its own: "name": "x"
+                if end <= opening.end() or (line_break and _next_character(text, behind) in (":", "=")):
+                    break
+                spans.append((opening.end(), end, "generic_secret"))
+                following = _NEXT_ITEM_RE.match(text, behind) if is_list else None
+                opening = _OPENING_QUOTE_RE.match(text, following.end()) if following else None
+            continue
+        value = None if line_break else _UNQUOTED_VALUE_RE.match(text, start)
+        if value is None:
+            continue
+        end = covered = value.end()
+        while end > start and text[end - 1] == "\\":
+            end -= 1
+        if end == start or _is_no_secret(text, start, end, name_quote in ('"', '\\"')):
+            continue
+        # In code, a call stands behind an equals sign with blanks: a_token = next(x)
+        if sign == "=" and _SPACED_EQUALS_RE.search(match.group(0)) and _CALL_RE.match(text, start, end + 1):
+            continue
+        # In code, => and := stand in front of all kinds of things.
+        if len(sign) == 2 and not name_quote and not bracket and (
+            "(" in text[start:end] or not _looks_like_credential(text, start, end)
+        ):
+            continue
+        if text[end:end + 1] == _CLOSING_BRACKETS.get(text[start]):
+            end += 1
+        spans.append((start, end, "generic_secret"))
+    return spans
+
+
+# A line break inside a header. The next line then starts with a blank.
+_FOLD = r"(?:\r\n?|\n|(?:\\+[rn])+)[ \t]+"
+_ADDED_HEADER_RE = re.compile(
+    r"(?<![A-Za-z0-9])authorization(?:\\*[\"'])?\]?[ \t]*(?:=>|:=|[:=])[ \t]*(" + _FOLD + r")?(?:[bu]{1,2}(?=\\*[\"']))?",
+    re.IGNORECASE | re.ASCII,
+)
+_ADDED_SCHEME_RE = re.compile(r"([A-Za-z][A-Za-z0-9-]*)(?:(" + _FOLD + r")|[ \t]+)")
+_FOLDED_PARAMETER_RE = re.compile(_FOLD + r"[A-Za-z][A-Za-z0-9_-]{0,64}[ \t]*=")
+_BRACKETED_VALUE_RE = re.compile(r"\[[^\s\"',;\\\[\]]+\]|\([^\s\"',;\\()]+\)")
+# A name with a value behind it: id: x, id = x or id=x.
+_HEADER_FIELD_RE = re.compile(r"[A-Za-z][A-Za-z0-9]{0,23}(?:[_-][A-Za-z0-9]{1,24}){0,4}(?:[ \t]*:[ \t]*|[ \t]+=[ \t]*|=)(?![:=\s])")
+_DATE_OR_NUMBER_RE = re.compile(r"[0-9.:/+TZ-]+\Z")
+
+
+def _parameter_list_end(text: str, line_end: int) -> int:
+    """Return the end of parameters, which can go on in the next line if that starts with a blank."""
+    end = line_end
+    while True:
+        last = end - 1
+        while last >= 0 and text[last] in " \t":
+            last -= 1
+        following = _FOLDED_PARAMETER_RE.match(text, end) if text[last:last + 1] == "," else None
+        if following is None:
+            return end
+        end = _header_value_end(text, following.end())
+
+
+def _added_header_spans(text: str, replacement: str) -> List[Span]:
+    spans = []  # type: List[Span]
+    covered = 0
+    line_end = -1
+
+    def is_mask(index: int) -> bool:
+        return bool(replacement) and text.startswith(replacement, index)
+
+    for match in _ADDED_HEADER_RE.finditer(text):
+        start = match.end()
+        if start < covered or is_mask(start):
+            continue
+        bracketed = _BRACKETED_VALUE_RE.match(text, start)
+        if bracketed and not match.group(1) and _looks_like_credential(text, start + 1, bracketed.end() - 1):
+            spans.append((start, bracketed.end(), "authorization_token"))
+            continue
+        outer = _OPENING_QUOTE_RE.match(text, start)
+        if outer is not None:
+            start = outer.end()
+            end, _resume = _quoted_value_end(text, start, len(outer.group(1)), outer.group(2))
+        else:
+            if start >= line_end:
+                line_end = _header_value_end(text, start)
+            end = line_end
+        scheme = _ADDED_SCHEME_RE.match(text, start)
+        name = scheme.group(1).lower() if scheme else ""
+        is_plain_scheme = name in ("bearer", "basic")
+        is_known = is_plain_scheme or name in _AUTH_TOKEN_SCHEMES or name in _AUTH_PARAMETER_SCHEMES
+        is_folded = bool(match.group(1) or (scheme and scheme.group(2)))
+        if is_folded and not is_known:
+            continue
+        cursor = scheme.end() if scheme else start
+        if cursor > end:
+            if outer is not None:
+                continue
+            end = _header_value_end(text, cursor)
+        if is_mask(cursor):
+            continue
+        if name in _AUTH_PARAMETER_SCHEMES:
+            if outer is not None:
+                continue
+            list_end = _parameter_list_end(text, end)
+            if list_end > end or (is_folded and "=" in text[cursor:end]):
+                spans.append((cursor, list_end, "authorization_token"))
+                covered = list_end
+            continue
+        has_field = False
+        for _count in range(0 if is_plain_scheme else 3):
+            field = _HEADER_FIELD_RE.match(text, cursor)
+            if field is None or field.end() >= end:
+                break
+            has_field = True
+            cursor = field.end()
+        opening = None if is_plain_scheme else _OPENING_QUOTE_RE.match(text, cursor)
+        if opening is not None and opening.end() < end:
+            value_start = opening.end()
+            stop = min(_added_quoted_end(text, opening), end)
+            if (stop > value_start and not text[value_start].isspace() and not is_mask(value_start)
+                    and (is_known or _has_credential(text, value_start, stop))):
+                spans.append((value_start, stop, "authorization_token"))
+            continue
+        if not has_field and not is_folded:
+            continue
+        stop = _credential_end(text, cursor, end)
+        if stop >= 0 and _looks_like_credential(text, cursor, stop) and not _DATE_OR_NUMBER_RE.match(text[cursor:min(stop, cursor + 64)]):
+            spans.append((cursor, stop, "authorization_token"))
+            covered = stop
+    return spans
+
+
+_PLAIN_SCHEME_RE = re.compile(r"(?<![A-Za-z0-9_])(?:bearer|basic)[ \t]+", re.IGNORECASE | re.ASCII)
+# Some servers use other signs too, for example 12|abc. They count between two parts of the token.
+_LONG_TOKEN_RE = re.compile(
+    r"[A-Za-z0-9._~+/=-]+(?:[!#$%()*:<>?@\[\]^`{|}]+(?!(?:bearer|basic)[ \t])[._~+/=-]*[A-Za-z0-9][A-Za-z0-9._~+/=-]*)*",
+    re.IGNORECASE | re.ASCII,
+)
+_NUMBERED_TOKEN_RE = re.compile(r"[0-9]+\|")
+_OTHER_SIGN_RE = re.compile(r"[^A-Za-z0-9._~+/=|-]")
+_HEADER_IN_FRONT_RE = re.compile(r"(?<![A-Za-z0-9_])authorization[\"']?[ \t]*:[ \t]*[\"']?\Z", re.IGNORECASE | re.ASCII)
+_PLACEHOLDER_RE = re.compile(r"<[A-Za-z ._-]*>?\Z")
+
+
+def _is_header_scheme(text: str, index: int) -> bool:
+    """Return whether an authorization header, also a quoted one, stands in front of index."""
+    return _HEADER_IN_FRONT_RE.search(text, max(0, index - 80), index) is not None
+
+
+def _added_scheme_spans(text: str, replacement: str) -> List[Span]:
+    spans = []  # type: List[Span]
+    for match in _PLAIN_SCHEME_RE.finditer(text):
+        start = match.end()
+        in_header = _is_header_scheme(text, match.start())
+        opening = _OPENING_QUOTE_RE.match(text, start)
+        value_start = opening.end() if opening else start
+        value = _LONG_TOKEN_RE.match(text, value_start)
+        if value is None:
+            if not in_header or opening or text[start:start + 1] not in ("[", "(", "<", "{") or (replacement and text.startswith(replacement, start)):
+                continue
+            stop = _credential_end(text, start, len(text))
+            if stop > start + 1 and _looks_like_credential(text, start + 1, stop) and not _PLACEHOLDER_RE.match(text[start:stop]):
+                spans.append((start, stop, "authorization_token"))
+            continue
+        token = value.group(0)
+        if not in_header and not (_looks_like_token_shape(token) and (
+            not _OTHER_SIGN_RE.search(token) if opening else _NUMBERED_TOKEN_RE.match(token)
+        )):
+            continue
+        end = _added_quoted_end(text, opening) if opening else value.end()
+        if end > value_start:
+            spans.append((value_start, end, "authorization_token"))
+    return spans
+
+
+_COOKIE_PAIR_RE = re.compile(r"([\"'])(?:set-)?cookie\1[ \t]*=>[ \t]*(?=[\"'])", re.IGNORECASE | re.ASCII)
+
+
+def detect_added_spans(text: str, replacement: str = "") -> List[Span]:
+    if not _ADDED_HINT_RE.search(text):
+        return []
+    spans = _named_value_spans(text, replacement)
+    spans.extend(_added_header_spans(text, replacement))
+    spans.extend(_added_scheme_spans(text, replacement))
+    for match in _COOKIE_PAIR_RE.finditer(text):
+        opening = _OPENING_QUOTE_RE.match(text, match.end())
+        end = _added_quoted_end(text, opening)
+        if end > opening.end():
+            spans.append((opening.end(), end, "cookie_header"))
     return spans
 
 
@@ -1076,9 +1187,63 @@ def _visible_secrets(secrets: Sequence[SecretValue]) -> Tuple[SecretValue, ...]:
     return tuple(output)
 
 
+_NEXT_LINE_WORD_RE = re.compile(r"[\r\n]+([A-Za-z][A-Za-z0-9-]*:|[^\s\"',;\\]*)")
+_PARAMETER_SCHEME_IN_FRONT_RE = re.compile(
+    r"authorization[^A-Za-z0-9]{1,16}(?:" + "|".join(sorted(_AUTH_PARAMETER_SCHEMES)) + r")[ \t]+\Z", re.IGNORECASE | re.ASCII
+)
+
+
+def _is_masked_list(text: str, start: int, end: int, replacement: str) -> bool:
+    """Return whether a span is a list of Digest parameters, masked in an earlier pass, and one word of the next line.
+
+    Such a mask stands for the whole list, so a header name or an ordinary word is
+    not a part of it. What looks like a credential still counts.
+    """
+    if not text.startswith(replacement, start) or not _PARAMETER_SCHEME_IN_FRONT_RE.search(text, max(0, start - 80), start):
+        return False
+    following = _NEXT_LINE_WORD_RE.match(text, start + len(replacement))
+    if following is None or end > following.end(1):
+        return False
+    return (following.group(1).endswith(":") or not _looks_like_credential(text, following.start(1), following.end(1)))
+
+
+def _whole_masks(text: str, spans: Sequence[Span], replacement: str) -> List[Span]:
+    """Return the masks from an earlier pass that a span covers only in part."""
+    masks = []  # type: List[Span]
+    merged = _merge_overlapping_spans(spans)
+    at = text.find(replacement)
+    index = 0
+    while at >= 0:
+        end = at + len(replacement)
+        while index < len(merged) and merged[index][1] <= at:
+            index += 1
+        if index < len(merged) and merged[index][0] < end:
+            masks.append((at, end, "mask"))
+        at = text.find(replacement, end)
+    return masks
+
+
 def redact_control_insensitive(text: str, *, extra_secrets: Sequence[SecretValue] = (),
                                pii: PIIFlags = PIIFlags(), replacement: str = DEFAULT_REPLACEMENT,
                                codes_stay: bool = False) -> str:
+    """Redact secrets, and with the default mask repeat until nothing changes.
+
+    So a text that was redacted before stays as it is. Each pass only masks more.
+    A mask of the caller can look like a secret itself, so it gets one pass.
+    """
+    output = _redact_once(text, extra_secrets=extra_secrets, pii=pii, replacement=replacement, codes_stay=codes_stay)
+    if replacement == DEFAULT_REPLACEMENT:
+        for _count in range(8):
+            last = output
+            if last == text or not (replacement in last or has_encoded_text(last)):
+                break
+            output = _redact_once(last, extra_secrets=extra_secrets, pii=pii, replacement=replacement, codes_stay=codes_stay)
+            if output == last:
+                break
+    return output
+
+
+def _redact_once(text: str, *, extra_secrets: Sequence[SecretValue], pii: PIIFlags, replacement: str, codes_stay: bool) -> str:
     """Redact secrets even when codes or unsafe characters interrupt them.
 
     Detection runs on views of the text without terminal codes and invisible
@@ -1093,11 +1258,16 @@ def redact_control_insensitive(text: str, *, extra_secrets: Sequence[SecretValue
     original_spans = []  # type: List[Span]
     positions = terminal_free_positions(text)
     for view, lines_apart in _detection_views(text, positions, hint_digits, include_raw):
-        for start, end, kind in detect_secret_spans(view.text, extra_secrets=extra_secrets, pii=pii,
-                                                    include_cookie=lines_apart, replacement=replacement):
+        spans = detect_secret_spans(view.text, extra_secrets=extra_secrets, pii=pii, include_cookie=lines_apart, replacement=replacement)
+        if lines_apart:
+            spans.extend(detect_added_spans(view.text, replacement))
+        for start, end, kind in spans:
             if start < end:
                 original_start, original_end = original_span(view, start, end)
+                if not lines_apart and kind == "authorization_token" and _is_masked_list(text, original_start, original_end, replacement):
+                    continue
                 original_spans.append((original_start, original_end, kind))
+    original_spans.extend(_whole_masks(text, original_spans, replacement))
     # Every span counts in full. Dropping one that overlaps another would leave a part of it readable.
     return _apply_spans(text, original_spans, replacement, range(len(text)) if codes_stay else positions)
 
@@ -1124,5 +1294,8 @@ def secret_finding_kinds(text: str) -> List[str]:
     """Return secret finding type names without exposing any secret content."""
     kinds = set()
     for view, lines_apart in _detection_views(text, terminal_free_positions(text), False, False):
-        kinds.update(kind for _start, _end, kind in detect_secret_spans(view.text, include_cookie=lines_apart))
+        spans = detect_secret_spans(view.text, include_cookie=lines_apart)
+        if lines_apart:
+            spans.extend(detect_added_spans(view.text))
+        kinds.update(kind for _start, _end, kind in spans)
     return sorted(kinds)
