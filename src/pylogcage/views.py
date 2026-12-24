@@ -62,6 +62,11 @@ _FIXED_LENGTH_TOKENS = (
 )
 
 
+_ENCODED_TEXT_RE = re.compile(r"%3[ad]|%20", re.IGNORECASE)
+_NAMED_TEXT_RE = re.compile(r"%40|token|secret|passw|pwd|key|session|ssn|card|cookie|authorization|bearer|basic", re.IGNORECASE)
+_DECODED_SCAN_RE = re.compile(r"%(?:[2-6][0-9A-Fa-f]|7[0-9A-Ea-e]|0[9AaDd])|[\x00-\x20&<>\"+\\]")
+
+
 def view_needed(text: str) -> bool:
     """Return whether a view of text can differ from text."""
     return _VIEW_NEEDED_RE.search(text) is not None
@@ -308,3 +313,33 @@ def original_span(view: View, start: int, end: int) -> Tuple[int, int]:
     if last + 1 < len(view.ends) and view.ends[last + 1] == START_HINT:
         original_end = max(original_end, view.starts[last + 1])
     return view.starts[first], original_end
+
+
+def has_encoded_text(text: str) -> bool:
+    """Return whether text is percent-encoded and can hold a secret with a name."""
+    return _ENCODED_TEXT_RE.search(text) is not None and _NAMED_TEXT_RE.search(text) is not None
+
+
+def build_decoded_view(text: str) -> View:
+    """Build a view of percent-encoded text, for example an address inside another one.
+
+    A character that ends an encoded value is shown as a line break, so a match
+    cannot go on into the text around it.
+    """
+    chunks = []  # type: List[str]
+    starts = []  # type: List[int]
+    ends = []  # type: List[int]
+    cursor = 0
+    for match in _DECODED_SCAN_RE.finditer(text):
+        index = match.start()
+        chunks.append(text[cursor:index])
+        starts.extend(range(cursor, index + 1))
+        ends.extend(range(cursor + 1, index + 1))
+        cursor = match.end()
+        ends.append(cursor)
+        found = match.group(0)
+        chunks.append(chr(int(found[1:], 16)) if len(found) == 3 else " " if found == "+" else "\n")
+    chunks.append(text[cursor:])
+    starts.extend(range(cursor, len(text)))
+    ends.extend(range(cursor + 1, len(text) + 1))
+    return View("".join(chunks), starts, ends, (), False)

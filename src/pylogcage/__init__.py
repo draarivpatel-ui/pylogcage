@@ -9,7 +9,7 @@ from .record import sanitize_record
 from .redactor import redact_secrets
 from .sanitizer import strip_terminal_sequences
 
-__version__ = "1.1.1"
+__version__ = "1.1.2"
 
 __all__ = [
     "LogCage",
