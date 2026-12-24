@@ -210,4 +210,4 @@ PYTHONPATH=src python3 -m unittest discover -s tests
 python3 -m build
 ```
 
-The standard-library test suite currently contains 688 tests. The project supports Python 3.9 through 3.13. Contributions must keep the runtime dependency-free and must not introduce dynamic typing syntax or standard-library modules unavailable on Python 3.9.
+The standard-library test suite currently contains 700 tests. The project supports Python 3.9 through 3.13. Contributions must keep the runtime dependency-free and must not introduce dynamic typing syntax or standard-library modules unavailable on Python 3.9.
