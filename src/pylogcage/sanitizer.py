@@ -45,6 +45,9 @@ def _is_unsafe_nonascii_codepoint(cp: int, ch: str) -> bool:
         return True
     if is_variation_selector(cp):
         return True
+    # Invisible by default (Default_Ignorable_Code_Point), but not category Cf.
+    if cp in (0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x3164, 0xFFA0) or 0x180B <= cp <= 0x180F:
+        return True
     if cp in (0x00AD, 0x061C, 0x06DD, 0x070F, 0x0890, 0x0891, 0x08E2, 0x180E, 0xFEFF):
         return True
     if 0x0600 <= cp <= 0x0605:

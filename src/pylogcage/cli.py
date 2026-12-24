@@ -87,7 +87,7 @@ def run_sanitize(args: argparse.Namespace) -> int:
     mode = "strip" if args.strip else "escape"
     for raw in _binary_stdin():
         if raw.endswith(b"\n"):
-            raw = raw[:-1]
+            raw = raw[:-2] if raw.endswith(b"\r\n") else raw[:-1]
         text = _decode_input_line(raw)
         output = _sanitize_line_public(
             text,

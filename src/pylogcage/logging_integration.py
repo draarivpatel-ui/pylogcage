@@ -104,7 +104,14 @@ class LogCageFilter(logging.Filter):
                 record.stack_info = sanitize_line_with_config(record.stack_info, self.cage.config)
 
             for key, value in _custom_extra_items(record):
-                setattr(record, key, sanitize_record_with_config(value, self.cage.config))
+                # As in SafeJsonFormatter, paths may start inside the value or at the
+                # key. The second pass also applies sensitive and dropped key names.
+                value = sanitize_record_with_config(value, self.cage.config)
+                safe = sanitize_record_with_config({key: value}, self.cage.config)
+                if safe:
+                    setattr(record, key, next(iter(safe.values())))
+                else:
+                    delattr(record, key)
             return True
         except Exception:
             try:

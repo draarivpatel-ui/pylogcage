@@ -12,6 +12,7 @@ from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Seque
 
 from .config import CageConfig, DEFAULT_SENSITIVE_KEY_NAMES, is_dangerous_object_key, make_config, normalize_key_name, path_matches
 from .core import sanitize_line_with_config
+from .redactor import PIIFlags, redact_control_insensitive
 
 _NODE_LIMIT = "[NodeLimit]"
 _DEPTH_LIMIT = "[MaxDepth]"
@@ -177,7 +178,16 @@ def _sanitize_sequence(value: Sequence[Any], depth: int, path: Tuple[str, ...], 
     except Exception:
         length = 0
     count = min(length, config.max_sequence_items)
+    field_names = getattr(type(value), "_fields", None) if isinstance(value, tuple) else None
+    if not isinstance(field_names, tuple):
+        field_names = ()
     for index in range(count):
+        if index < len(field_names) and isinstance(field_names[index], str):
+            name = field_names[index]
+            drop, redact, _child_path = _key_decision(name, name, path, config)
+            if drop or redact:
+                output.append(config.replacement)
+                continue
         try:
             item = value[index]
         except Exception:
@@ -389,6 +399,14 @@ def _sanitize_value(value: Any, depth: int, path: Tuple[str, ...], state: _Recor
     if value is None or isinstance(value, bool):
         return value
     if isinstance(value, int):
+        if config.redact and (config.extra_secrets or config.pii.luhn_card):
+            text = _safe_str(value)
+            # Payment cards start with 2 to 6. One in ten timestamps in milliseconds
+            # passes the Luhn check too, and those start with 1.
+            pii = config.pii if text.lstrip("-")[:1] in ("2", "3", "4", "5", "6") else PIIFlags()
+            safe = redact_control_insensitive(text, extra_secrets=config.extra_secrets, pii=pii, replacement=config.replacement)
+            if safe != text:
+                return safe
         return value
     if isinstance(value, float):
         return value if math.isfinite(value) else str(value)

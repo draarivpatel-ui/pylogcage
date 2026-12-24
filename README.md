@@ -158,7 +158,7 @@ handler = logging.StreamHandler()
 handler.setFormatter(SafeJsonFormatter(max_output_bytes=4096))
 ```
 
-`SafeJsonFormatter` sanitizes even when no filter is installed. `LogCageFilter` additionally pre-formats percent-style arguments safely, preventing a percent sign inside an argument from being interpreted as a second template and sanitizing custom `extra` values without mutating caller-owned objects.
+`SafeJsonFormatter` sanitizes even when no filter is installed. `LogCageFilter` additionally pre-formats percent-style arguments safely, preventing a percent sign inside an argument from being interpreted as a second template and sanitizing custom `extra` values without mutating caller-owned objects. Sensitive names, `drop_keys` and paths also apply to the names of `extra` fields. A dropped field is removed from the record, so do not use it in a format string.
 
 ### Reusable configuration
 
@@ -200,7 +200,7 @@ File audit uses `os.open` and `os.fstat` and rejects symlinks, FIFOs, devices, d
 
 - Terminal sequence stripping is a linear single pass and does not use nested or catastrophic regular expressions.
 - Redaction happens before neutralization and truncation through a control-resistant detection view.
-- Standalone authorization-scheme redaction is intentionally conservative for alphabetic text and has an 8-character minimum length floor. Standalone `Bearer` or `Basic` tokens shorter than 8 characters can remain visible, including mixed-shape tokens containing digits or punctuation. At or above that floor, mixed-shape tokens and tokens of at least 24 characters are redacted in any scheme case. An 8-to-23-character alphabetic token is redacted only after canonical `Bearer` or `Basic` context, or uppercase `BEARER` or `BASIC` context, and is suppressed for common prose terms. Full `Authorization:` header context remains stronger and case-insensitive and still redacts short values.
+- Standalone authorization-scheme redaction is intentionally conservative for alphabetic text and has an 8-character minimum length floor. Standalone `Bearer` or `Basic` tokens shorter than 8 characters can remain visible, including mixed-shape tokens containing digits or punctuation. At or above that floor, mixed-shape tokens and tokens of at least 24 characters are redacted in any scheme case. An 8-to-23-character alphabetic token is redacted only after canonical `Bearer` or `Basic` context, or uppercase `BEARER` or `BASIC` context, and is suppressed for common prose terms. Full `Authorization:` header context remains stronger and case-insensitive and still redacts short values. For other schemes and raw values the header rule redacts `Token`, `ApiKey`, `Digest` and similar credentials, quoted values, and unquoted values that look like a token (at least 8 characters with a digit or symbol, or at least 24). A short unquoted value with an unknown scheme can remain visible.
 - Truncation never splits a visible escape token.
 - Structured sanitization never mutates caller input.
 - JSON output is ASCII escaped and bounded in UTF-8 bytes.
@@ -215,4 +215,4 @@ PYTHONPATH=src python3 -m unittest discover -s tests
 python3 -m build
 ```
 
-The standard-library test suite currently contains 658 tests. The project supports Python 3.9 through 3.13. Contributions must keep the runtime dependency-free and must not introduce dynamic typing syntax or standard-library modules unavailable on Python 3.9.
+The standard-library test suite currently contains 675 tests. The project supports Python 3.9 through 3.13. Contributions must keep the runtime dependency-free and must not introduce dynamic typing syntax or standard-library modules unavailable on Python 3.9.

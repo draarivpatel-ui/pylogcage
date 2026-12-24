@@ -143,7 +143,7 @@ def audit_stream(stream: BinaryIO, *, max_findings: int = MAX_AUDIT_FINDINGS) ->
     for raw in stream:
         line_number += 1
         if raw.endswith(b"\n"):
-            raw = raw[:-1]
+            raw = raw[:-2] if raw.endswith(b"\r\n") else raw[:-1]
         text, invalid_utf8 = _decode_line(raw)
         kinds = []
         if invalid_utf8:

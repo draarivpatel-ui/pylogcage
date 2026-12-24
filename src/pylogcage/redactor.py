@@ -412,19 +412,79 @@ def detect_cookie_spans(text: str) -> List[Span]:
             continue
         name_length = len(match.group(0))
         cursor = index + name_length
-        while cursor < n and text[cursor] in " \t\r\n":
-            cursor += 1
-        if cursor >= n or text[cursor] != ":":
+        separator = _COOKIE_SEPARATOR_RE.match(text, cursor)
+        if separator is None:
             continue
-        cursor += 1
-        while cursor < n and text[cursor] in " \t\r\n":
-            cursor += 1
-        value_start = cursor
-        while cursor < n and text[cursor] not in "\r\n":
-            cursor += 1
+        opening = _OPENING_QUOTE_RE.match(text, separator.end())
+        if opening is not None:
+            value_start = opening.end()
+            cursor, resume = _quoted_value_end(text, value_start, len(opening.group(1)), opening.group(2))
+            # The quotes must wrap the whole header: in Cookie: ""; id=x they do not.
+            if cursor == value_start or not _AFTER_HEADER_VALUE_RE.match(text, resume):
+                opening = None
+        if opening is None:
+            cursor = value_start = separator.end()
+            while cursor < n and text[cursor] not in "\r\n":
+                cursor += 1
         if cursor > value_start:
             spans.append((value_start, cursor, "cookie_header"))
             covered_through = cursor
+    return spans
+
+
+_COOKIE_SEPARATOR_RE = re.compile(r"(?:\\*[\"'])?[ \t\r\n]*(?:=>|:)[ \t\r\n]*(?:[bBuU]{1,2}(?=\\*[\"']))?")
+_AFTER_HEADER_VALUE_RE = re.compile(r"(?![\\\"' \t]*;)[ \t]*(?=[,}\]):\\\"'\r\n]|\Z)")
+_AUTH_HEADER_RE = re.compile(
+    r"(?<![A-Za-z0-9])authorization(?:\\*[\"'])?\]?[ \t]*(?:=>|:=|[:=])[ \t]*[\[(]?(?:[bBuU]{1,2}(?=\\*[\"']))?",
+    re.IGNORECASE | re.ASCII,
+)
+_AUTH_SCHEME_RE = re.compile(r"([A-Za-z][A-Za-z0-9-]*)[ \t]+")
+_AUTH_CREDENTIAL_RE = re.compile(r"[^\s\"',;\\]+")
+_AUTH_TOKEN_SCHEMES = frozenset((
+    "token", "apikey", "api-key", "key", "jwt", "dpop", "negotiate", "ntlm", "hmac", "bot",
+    "sso-key", "splunk", "sharedkey", "sharedkeylite", "sharedaccesssignature", "privatetoken",
+))
+_AUTH_PARAMETER_SCHEMES = frozenset(("digest", "oauth", "hawk", "signature", "mac", "vapid", "aws4-hmac-sha256"))
+
+
+def detect_authorization_header_spans(text: str, line_breaks_kept: bool = True) -> List[Span]:
+    """Find credentials in an authorization header for schemes other than Bearer and Basic.
+
+    Digest and similar schemes carry parameters up to the end of the line. In a
+    view without line breaks that end is unknown, so the rule is left out there.
+    """
+    spans = []  # type: List[Span]
+    covered_through = -1
+    for match in _AUTH_HEADER_RE.finditer(text):
+        start = match.end()
+        if match.start() < covered_through:
+            continue
+        opening = _OPENING_QUOTE_RE.match(text, start)
+        if opening is not None:
+            start = opening.end()
+            end, _resume = _quoted_value_end(text, start, len(opening.group(1)), opening.group(2))
+        else:
+            end = min((index for index in (text.find("\n", start), text.find("\r", start)) if index >= 0), default=len(text))
+        covered_through = end
+        scheme = _AUTH_SCHEME_RE.match(text, start, end)
+        name = scheme.group(1).lower() if scheme else ""
+        if name in ("bearer", "basic"):
+            if opening is not None and scheme.end() < end:
+                spans.append((scheme.end(), end, "authorization_token"))
+            continue
+        if name in _AUTH_PARAMETER_SCHEMES and (line_breaks_kept or opening is not None) and text.find("=", scheme.end(), end) >= 0:
+            spans.append((scheme.end(), end, "authorization_token"))
+            continue
+        credential = _AUTH_CREDENTIAL_RE.match(text, scheme.end(), end) if scheme else None
+        if credential and (name in _AUTH_TOKEN_SCHEMES or _looks_like_token_shape(credential.group(0))):
+            spans.append((credential.start(), credential.end(), "authorization_token"))
+            continue
+        if scheme is None and opening is not None:
+            spans.append((start, end, "authorization_token"))
+            continue
+        credential = _AUTH_CREDENTIAL_RE.match(text, start, end)
+        if credential and _looks_like_token_shape(credential.group(0)):
+            spans.append((credential.start(), credential.end(), "authorization_token"))
     return spans
 
 
@@ -439,6 +499,48 @@ _GENERIC_SECRET_KEYS = tuple(sorted((
 _GENERIC_KEYS_BY_FIRST = {}
 for _canonical_key in _GENERIC_SECRET_KEYS:
     _GENERIC_KEYS_BY_FIRST.setdefault(_canonical_key[0], []).append(_canonical_key)
+
+
+# Text often holds a value that was quoted by JSON inside JSON, by a Python repr
+# or by a Ruby or PHP dump: {\\"password\\":\\"x\\"}, b'password': b'x', "password"=>"x".
+_STRING_PREFIX = r"(?:[bBuUrRfF]{1,2}(?=\\*[\"']))?"
+_ANY_SEPARATOR = r"(?:\\*[\"'])?\]?[ \t]*(?:=>|:=|={1,3}|:)[ \t]*"
+_KEY_VALUE_SEPARATOR_RE = re.compile(
+    _ANY_SEPARATOR + r"(?P<list>[\[(][ \t]*(?=(?:[bBuUrRfF]{1,2})?\\*[\"']))?" + _STRING_PREFIX
+)
+_OPENING_QUOTE_RE = re.compile(r"(\\*)([\"'])")
+_NEXT_LIST_ITEM_RE = re.compile(r"[ \t]*,[ \t]*" + _STRING_PREFIX)
+_QUOTED_SCAN_RE = re.compile(r"\\+|[\"'\r\n]")
+
+
+def _quoted_value_end(text: str, start: int, level: int, quote: str) -> Tuple[int, int]:
+    """Return (value end, resume index) of a quoted value.
+
+    ``level`` is the number of backslashes before the opening quote. It is 0 for
+    plain quotes, 1 for JSON inside a JSON string, and 3 one layer deeper.
+    """
+    cursor = start
+    while True:
+        match = _QUOTED_SCAN_RE.search(text, cursor)
+        if match is None:
+            return len(text), len(text)
+        found = match.group(0)
+        if found in "\r\n":
+            return match.start(), match.start()
+        if found == quote:
+            return match.start(), match.end()
+        cursor = match.end()
+        if found[0] != "\\":
+            continue
+        run = len(found)
+        if text[cursor:cursor + 1] == quote:
+            if run < level:
+                return match.start(), cursor + 1
+            if run % (2 * (level + 1)) == level:
+                return cursor - level, cursor + 1
+            cursor += 1
+        elif run % 2:
+            cursor += 1
 
 
 def _match_generic_secret_key(text: str, index: int) -> Optional[int]:
@@ -494,35 +596,19 @@ def detect_generic_key_value_spans(text: str) -> List[Span]:
         key_end = _match_generic_secret_key(text, index)
         if key_end is None:
             continue
-        cursor = key_end
-        if cursor < n and text[cursor] in "\"'":
-            cursor += 1
-        while cursor < n and text[cursor] in " \t":
-            cursor += 1
-        if cursor >= n or text[cursor] not in ":=":
+        separator = _KEY_VALUE_SEPARATOR_RE.match(text, key_end)
+        if separator is None:
             continue
-        cursor += 1
-        while cursor < n and text[cursor] in " \t":
-            cursor += 1
-        if cursor < n and text[cursor] in "\"'":
-            quote = text[cursor]
-            value_start = cursor + 1
-            value_end = value_start
-            closed = False
-            while value_end < n:
-                ch = text[value_end]
-                if ch == "\\":
-                    value_end += 2
-                    continue
-                if ch == quote:
-                    closed = True
-                    break
-                if ch in "\r\n":
-                    break
-                value_end += 1
-            if value_end > value_start:
-                spans.append((value_start, value_end, "generic_secret"))
-            covered_through = value_end + (1 if closed else 0)
+        cursor = separator.end()
+        opening = _OPENING_QUOTE_RE.match(text, cursor)
+        if opening is not None:
+            while opening is not None:
+                value_start = opening.end()
+                value_end, covered_through = _quoted_value_end(text, value_start, len(opening.group(1)), opening.group(2))
+                if value_end > value_start:
+                    spans.append((value_start, value_end, "generic_secret"))
+                following = _NEXT_LIST_ITEM_RE.match(text, covered_through) if separator.group("list") else None
+                opening = _OPENING_QUOTE_RE.match(text, following.end()) if following else None
             continue
         value_start = cursor
         value_end = value_start
@@ -545,16 +631,18 @@ def detect_jwt_spans(text: str) -> List[Span]:
     return [(match.start(), match.end(), "jwt") for match in _JWT_RE.finditer(text)]
 
 
+# No upper length limit: PyPI documents that its tokens can be arbitrarily long
+# (https://docs.pypi.org/api/secrets/).
 _VENDOR_TOKEN_PATTERNS = tuple(re.compile(pattern) for pattern in (
     r"(?<![A-Z0-9])(?:AKIA|ASIA|AGPA|AIDA|AROA|AIPA|ANPA|ANVA)[A-Z0-9]{16}(?![A-Z0-9])",
-    r"(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{20,80}|github_pat_[A-Za-z0-9_]{20,120}|glpat-[A-Za-z0-9_-]{20,120})(?![A-Za-z0-9_])",
-    r"(?<![A-Za-z0-9_])(?:[sr]k_(?:live|test)_[A-Za-z0-9]{12,120}|whsec_[A-Za-z0-9]{12,120})(?![A-Za-z0-9_])",
-    r"(?<![A-Za-z0-9])xox[baprs]-[A-Za-z0-9-]{10,120}(?![A-Za-z0-9])",
-    r"(?<![A-Za-z0-9])xapp-[A-Za-z0-9-]{10,120}(?![A-Za-z0-9])",
-    r"(?<![A-Za-z0-9])sk-ant-[A-Za-z0-9_-]{20,160}(?![A-Za-z0-9_-])",
-    r"(?<![A-Za-z0-9])sk-(?:proj-)?[A-Za-z0-9_-]{20,160}(?![A-Za-z0-9_-])",
-    r"(?<![A-Za-z0-9_])npm_[A-Za-z0-9]{30,80}(?![A-Za-z0-9_])",
-    r"(?<![A-Za-z0-9_-])pypi-[A-Za-z0-9_-]{20,160}(?![A-Za-z0-9_-])",
+    r"(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,})(?![A-Za-z0-9_])",
+    r"(?<![A-Za-z0-9_])(?:[sr]k_(?:live|test)_[A-Za-z0-9]{12,}|whsec_[A-Za-z0-9]{12,})(?![A-Za-z0-9_])",
+    r"(?<![A-Za-z0-9])xox[baprs]-[A-Za-z0-9-]{10,}(?![A-Za-z0-9])",
+    r"(?<![A-Za-z0-9])xapp-[A-Za-z0-9-]{10,}(?![A-Za-z0-9])",
+    r"(?<![A-Za-z0-9])sk-ant-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])",
+    r"(?<![A-Za-z0-9])sk-(?:proj-)?[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])",
+    r"(?<![A-Za-z0-9_])npm_[A-Za-z0-9]{30,}(?![A-Za-z0-9_])",
+    r"(?<![A-Za-z0-9_-])pypi-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])",
     r"(?<![A-Za-z0-9_-])AIza[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])",
     r"(?<![A-Za-z0-9_])dop_v1_[a-f0-9]{64}(?![A-Za-z0-9_])",
     r"(?<![0-9])[0-9]{8,10}:[A-Za-z0-9_-]{30,80}(?![A-Za-z0-9_-])",
@@ -569,35 +657,27 @@ def detect_vendor_token_spans(text: str) -> List[Span]:
     return spans
 
 
-def _percent_hex_pattern(encoded: str) -> str:
+def _percent_encoded_pattern(data: bytes) -> str:
+    """Match a percent-encoded secret whatever set of characters the encoder kept.
+
+    ``urllib.parse.quote`` keeps "/", ``encodeURIComponent`` keeps "!'()*", and
+    form encoding writes a space as "+".
+    """
     pieces = []  # type: List[str]
-    index = 0
-    while index < len(encoded):
-        if encoded[index] == "%" and index + 2 < len(encoded):
-            pieces.append("%")
-            for digit in (encoded[index + 1], encoded[index + 2]):
-                if digit.isalpha() and digit.lower() != digit.upper():
-                    pieces.append("[" + digit.upper() + digit.lower() + "]")
-                else:
-                    pieces.append(re.escape(digit))
-            index += 3
-        else:
-            pieces.append(re.escape(encoded[index]))
-            index += 1
-    return "".join(pieces)
-
-
-def _percent_encode_bytes(data: bytes, plus: bool = False) -> str:
-    out = []  # type: List[str]
     for byte in data:
-        ch = chr(byte)
-        if _is_ascii_alnum(byte) or ch in "_.-~":
-            out.append(ch)
-        elif plus and byte == 32:
-            out.append("+")
+        if _is_ascii_alnum(byte):
+            pieces.append(chr(byte))
+            continue
+        encoded = "%" + "".join(
+            "[" + digit + digit.lower() + "]" if digit.isalpha() else digit for digit in "%02X" % byte
+        )
+        if byte == 32:
+            pieces.append("(?:" + encoded + "|[+ ])")
+        elif 32 < byte < 127:
+            pieces.append("(?:" + encoded + "|" + re.escape(chr(byte)) + ")")
         else:
-            out.append("%" + "%02X" % byte)
-    return "".join(out)
+            pieces.append(encoded)
+    return "".join(pieces)
 
 
 def _extra_secret_raw_pattern(raw: str) -> str:
@@ -621,8 +701,7 @@ def _extra_secret_patterns(secret: SecretValue) -> List[Tuple[str, int]]:
     url64 = base64.urlsafe_b64encode(data).decode("ascii")
     variants = [
         (_extra_secret_raw_pattern(raw), re.IGNORECASE),
-        (_percent_hex_pattern(_percent_encode_bytes(data, False)), 0),
-        (_percent_hex_pattern(_percent_encode_bytes(data, True)), 0),
+        (_percent_encoded_pattern(data), 0),
         (re.escape(standard64), 0),
         (re.escape(standard64.rstrip("=")), 0),
         (re.escape(url64), 0),
@@ -744,6 +823,7 @@ def detect_secret_spans(text: str, *, extra_secrets: Sequence[SecretValue] = (),
     spans.extend(detect_pem_spans(text))
     spans.extend(detect_url_userinfo_spans(text))
     spans.extend(detect_auth_scheme_spans(text))
+    spans.extend(detect_authorization_header_spans(text, include_cookie))
     if include_cookie:
         spans.extend(detect_cookie_spans(text))
     spans.extend(detect_generic_key_value_spans(text))
