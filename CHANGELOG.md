@@ -2,6 +2,23 @@
 
 All notable changes to this project are listed here. Versions follow Semantic Versioning.
 
+## Unreleased
+
+### Security
+
+In these cases a secret could stay readable. Look again at logs that hold one of them, and replace the secret:
+
+- An `Authorization` header with the credential in quotes behind the scheme, for example `Authorization: Token "..."`, or in brackets behind `Bearer`.
+- An `Authorization` header with a name in front of the credential, for example `Authorization: Token user: ...`. The name was redacted instead.
+- An unquoted value that holds or starts with a bracket, for example `password=ab]cd`. The rest behind the bracket stayed.
+- A key name as the value of another one: `token: password: ...`.
+- A value on the line below its name where the line break is written out as `\n`, `Digest` parameters over more than one line, and a terminal code that is cut off right in front of `:` or `=`.
+- Text that is percent-encoded, for example an address inside another address: `?next=https%3A%2F%2Fa.test%2F%3Ftoken%3D...`.
+
+### Changed
+
+- `Authorization: [...]` gives `Authorization: [REDACTED]`, without a doubled bracket. A second pass, as with the filter and the formatter together, no longer doubles it either.
+
 ## [1.1.1] - 2026-12-24
 
 First release on PyPI.

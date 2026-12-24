@@ -41,7 +41,8 @@ class View(NamedTuple):
 _STYLE_CODE_RE = re.compile(r"[?<=>]?[0-9]{0,4}(?:[;:][0-9]{0,4}){0,31}[mKJHGhl]")
 # The number in front of the content of a title (0;) or a link (8;;).
 _STRING_PARAMETER_RE = re.compile(r"[0-9]{1,4};{1,2}")
-_PARAMETER_RE = re.compile(r"[0-?]*")
+# Digits and semicolons, a sign such as ? at the start, and a colon between digits. Another sign belongs to the text.
+_PARAMETER_RE = re.compile(r"[<-?]?(?:[0-9;]|:(?=[0-9]))*")
 # Colour codes after a log system has dropped the escape character, or shows it as ^[.
 _BARE_STYLE_CODE_RE = re.compile("(?:\\^\\[|\u241b)?" + r"\[[0-9]{1,3}(?:;[0-9]{1,3}){0,15}[mK]")
 # Characters written as text, for example \n or \u001b in a JSON string.
@@ -49,6 +50,8 @@ _ESCAPE_TEXT_RE = re.compile(
     r"\\+(?:U([0-9A-Fa-f]{8})|u\{0{0,8}([0-9A-Fa-f]{1,6})\}|u([0-9A-Fa-f]{4})|x([0-9A-Fa-f]{2})|(033|[eE](?=\[))|[abfnrtv0])"
 )
 _PERCENT_RE = re.compile(r"%[0-9A-Fa-f]{2}")
+_ENCODED_TEXT_RE = re.compile(r"%3[ad]|(?:bearer|basic|private)%20", re.IGNORECASE)
+_DECODED_SCAN_RE = re.compile(r"%(?:[2-6][0-9A-Fa-f]|7[0-9A-Ea-e]|0[9AaDd])|[\x00-\x20&<>\"+]")
 _BACKSLASHES_RE = re.compile(r"\\+")
 _SPECIAL_RE = re.compile(r"[^\t\n\r\x20-\x24\x26-\x5a\x5d\x5f-\x7e]")
 _VIEW_NEEDED_RE = re.compile(r"[^\t\n\r\x20-\x24\x26-\x5b\x5d-\x7e]|\[[0-9]{1,3}[;mK]")
@@ -251,6 +254,36 @@ class _Builder:
 def build_view(text: str, reading: int = WHOLE) -> View:
     """Build a view of text without codes and invisible characters. Line breaks and tabs stay."""
     return _Builder(text, reading).build()
+
+
+def has_encoded_text(text: str) -> bool:
+    """Return whether text can hold a name, a sign or a scheme that is percent-encoded."""
+    return _ENCODED_TEXT_RE.search(text) is not None
+
+
+def build_decoded_view(text: str) -> View:
+    """Build a view of percent-encoded text, for example an address inside another one.
+
+    A character that ends an encoded value is shown as a line break, so a match
+    cannot go on into the text around it.
+    """
+    chunks = []  # type: List[str]
+    starts = []  # type: List[int]
+    ends = []  # type: List[int]
+    cursor = 0
+    for match in _DECODED_SCAN_RE.finditer(text):
+        index = match.start()
+        chunks.append(text[cursor:index])
+        starts.extend(range(cursor, index + 1))
+        ends.extend(range(cursor + 1, index + 1))
+        cursor = match.end()
+        ends.append(cursor)
+        found = match.group(0)
+        chunks.append(chr(int(found[1:], 16)) if len(found) == 3 else " " if found == "+" else "\n")
+    chunks.append(text[cursor:])
+    starts.extend(range(cursor, len(text)))
+    ends.extend(range(cursor + 1, len(text) + 1))
+    return View("".join(chunks), starts, ends, (), False)
 
 
 def add_boundary_hints(view: View, secret_start: Pattern[str], hint_digits: bool) -> View:
