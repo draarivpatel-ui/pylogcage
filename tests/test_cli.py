@@ -23,8 +23,8 @@ class TestCliHelp(PylogcageTestCase):
                 result = run_cli(command + ["--help"])
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertNotIn(b"\x1b", result.stdout + result.stderr)
-                # argparse wraps descriptions to the terminal width.
-                help_text = " ".join(result.stdout.decode("utf-8").split())
+                # argparse wraps descriptions to the terminal width, also after a hyphen.
+                help_text = " ".join(result.stdout.decode("utf-8").split()).replace("- ", "-")
                 for phrase in phrases:
                     self.assertIn(phrase, help_text)
 
