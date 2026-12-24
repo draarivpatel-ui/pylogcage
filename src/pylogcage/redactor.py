@@ -303,10 +303,6 @@ def detect_url_userinfo_spans(text: str) -> List[Span]:
     return spans
 
 
-def _is_bearer_token_char(cp: int) -> bool:
-    return _is_ascii_alnum(cp) or cp in (45, 46, 95, 126, 43, 47, 61)
-
-
 _AUTH_PROSE_TERMS = frozenset((
     "authentication", "authorization", "credentials", "header", "headers",
     "protocol", "protocols", "scheme", "schemes", "security", "securities",
@@ -358,6 +354,13 @@ def _has_authorization_header_context(text: str, index: int) -> bool:
 _AUTH_SCHEME_CANDIDATE_RE = re.compile(r"(?<![A-Za-z0-9_])(?:bearer|basic)[ \t]", re.IGNORECASE | re.ASCII)
 
 
+# Some servers use other signs too, for example 12|abc. They count between two parts of the token.
+_BEARER_TOKEN_RE = re.compile(r"[A-Za-z0-9._~+/=-]+(?:[!#$%()*:<>?@\[\]^`{|}]+[._~+/=-]*[A-Za-z0-9][A-Za-z0-9._~+/=-]*)*")
+_PLAIN_TOKEN_RE = re.compile(r"[A-Za-z0-9._~+/=-]+")
+_NUMBERED_TOKEN_RE = re.compile(r"[0-9]+\|")
+_PLACEHOLDER_RE = re.compile(r"[<{][A-Za-z _-]*[>}]")
+
+
 def detect_auth_scheme_spans(text: str) -> List[Span]:
     spans = []  # type: List[Span]
     n = len(text)
@@ -371,12 +374,18 @@ def detect_auth_scheme_spans(text: str) -> List[Span]:
         if opening is not None:
             cursor = opening.end()
         token_start = cursor
-        while cursor < n and _is_bearer_token_char(ord(text[cursor])):
-            cursor += 1
-        token = text[token_start:cursor]
+        found = _BEARER_TOKEN_RE.match(text, cursor)
+        if found is None:
+            continue
+        cursor = found.end()
+        token = found.group(0)
         authorization_context = _has_authorization_header_context(text, index)
         canonical_scheme = opening is None and _has_canonical_auth_scheme_case(text, index, scheme_length)
-        if token and (authorization_context or _looks_like_token_shape(token, allow_alpha=canonical_scheme)):
+        # Without a header the first part must look like a token: [basic setup](https://a.test/1) is none.
+        first_part = token if _NUMBERED_TOKEN_RE.match(token) else _PLAIN_TOKEN_RE.match(token).group(0)
+        if authorization_context or _looks_like_token_shape(first_part, allow_alpha=canonical_scheme):
+            if opening is not None:
+                cursor = _quoted_value_end(text, token_start, len(opening.group(1)), opening.group(2))[0]
             spans.append((token_start, cursor, "authorization_token"))
     return spans
 
@@ -643,7 +652,7 @@ def detect_authorization_header_spans(text: str, line_breaks_kept: bool = True, 
         if name in ("bearer", "basic"):
             if opening is not None and scheme.end() < end:
                 spans.append((scheme.end(), end, "authorization_token"))
-            elif text[scheme.end():scheme.end() + 1] in _BRACKETS:
+            elif text[scheme.end():scheme.end() + 1] in _BRACKETS and not _PLACEHOLDER_RE.match(text, scheme.end()):
                 add(_header_credential_spans(text, scheme.end(), end, False, line_breaks_kept, replacement))
             continue
         if (line_breaks_kept or opening is not None) and scheme and (
@@ -734,7 +743,7 @@ def _quoted_value_end(text: str, start: int, level: int, quote: str) -> Tuple[in
 # An unquoted value. A closing bracket ends it only where the text around it goes on: f(password=x).then()
 _UNQUOTED_VALUE_RE = re.compile(
     r"\$\{[^\x00-\x20,;&\"'}]*"
-    r"|(?:[^\x00-\x20,;&\"'\[)\]}>]|\[(?![\"'])|[)\]}>]+(?![\x00-\x20,;&\"'.:$`|\\(\[{<)\]}>]|\Z)(?!(?<=\})@))+"
+    r"|(?:[^\x00-\x20,;&\"'\[)\]}>]+|\[(?![\"'])|[)\]}>]+(?![\x00-\x20,;&\"'.:$`|\\(\[{<)\]}>]|\Z)(?!(?<=\})@))+"
 )
 _SIGN_AHEAD_RE = re.compile(r"[ \t]*[:=]")
 

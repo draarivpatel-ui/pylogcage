@@ -38,6 +38,18 @@ class HeaderFormTests(unittest.TestCase):
             ("Authorization: Bearer [" + V + "]", "Authorization: Bearer " + R),
         )
 
+    def test_bearer_token_with_other_signs(self):
+        self.check(
+            ("Authorization: Bearer 12|" + V + " x", "Authorization: Bearer " + R + " x"),
+            ("Bearer 12|" + V + ", x", "Bearer " + R + ", x"),
+            ('Authorization: Bearer "12|' + V + '"', 'Authorization: Bearer "' + R + '"'),
+            ('Bearer "12|' + V + '"', 'Bearer "' + R + '"'),
+            ("Authorization: Basic a!b$c)d", "Authorization: Basic " + R),
+            ("(Authorization: Bearer " + V + ").", "(Authorization: Bearer " + R + ")."),
+        )
+        self.check(('-H "Authorization: JWT ' + V + '" https://a.test/v5/profile/', '-H "Authorization: JWT ' + R + '" https://a.test/v5/profile/'))
+        self.assertKept("[basic setup](https://a.test/docs/8/basic-setup)", "Authorization: Bearer <token>`, or `x`", "Basic auth(user) is on", "bearer of: news", "Basic auth(s)")
+
     def test_name_behind_a_scheme(self):
         self.check(
             ("Authorization: Token user: " + V, "Authorization: Token user: " + R),
@@ -122,7 +134,7 @@ class HeaderFormTests(unittest.TestCase):
         )
 
     def test_time_stays_near_linear(self):
-        for unit in ("authorization: Token 'a ", "authorization: ab = ", "authorization: [", "a=", "a1b2c3d4: ", "token=", "%3D", "token%3A", "password=)"):
+        for unit in ("authorization: Token 'a ", "authorization: ab = ", "authorization: [", "a=", "a1b2c3d4: ", "token=", "%3D", "token%3A", "password=)", "a!", "a=b,\\n "):
             line = ("authorization: Token " + unit * 100000)[:100000]
             started = time.monotonic()
             redact_secrets(line)

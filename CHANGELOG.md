@@ -9,6 +9,7 @@ All notable changes to this project are listed here. Versions follow Semantic Ve
 In these cases a secret could stay readable. Look again at logs that hold one of them, and replace the secret:
 
 - An `Authorization` header with the credential in quotes behind the scheme, for example `Authorization: Token "..."`, or in brackets behind `Bearer`.
+- A `Bearer` or `Basic` token that holds a sign such as `|`, for example `Bearer 12|...` as Laravel Sanctum makes them. Only the part in front of the sign was redacted.
 - An `Authorization` header with a name in front of the credential, for example `Authorization: Token user: ...`. The name was redacted instead.
 - An unquoted value that holds or starts with a bracket, for example `password=ab]cd`. The rest behind the bracket stayed.
 - A key name as the value of another one: `token: password: ...`.

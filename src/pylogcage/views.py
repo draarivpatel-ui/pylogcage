@@ -50,7 +50,8 @@ _ESCAPE_TEXT_RE = re.compile(
     r"\\+(?:U([0-9A-Fa-f]{8})|u\{0{0,8}([0-9A-Fa-f]{1,6})\}|u([0-9A-Fa-f]{4})|x([0-9A-Fa-f]{2})|(033|[eE](?=\[))|[abfnrtv0])"
 )
 _PERCENT_RE = re.compile(r"%[0-9A-Fa-f]{2}")
-_ENCODED_TEXT_RE = re.compile(r"%3[ad]|(?:bearer|basic|private)%20", re.IGNORECASE)
+_ENCODED_TEXT_RE = re.compile(r"%3[ad]|%20", re.IGNORECASE)
+_NAMED_TEXT_RE = re.compile(r"%40|token|secret|passw|pwd|key|session|ssn|card|cookie|authorization|bearer|basic", re.IGNORECASE)
 _DECODED_SCAN_RE = re.compile(r"%(?:[2-6][0-9A-Fa-f]|7[0-9A-Ea-e]|0[9AaDd])|[\x00-\x20&<>\"+]")
 _BACKSLASHES_RE = re.compile(r"\\+")
 _SPECIAL_RE = re.compile(r"[^\t\n\r\x20-\x24\x26-\x5a\x5d\x5f-\x7e]")
@@ -257,8 +258,8 @@ def build_view(text: str, reading: int = WHOLE) -> View:
 
 
 def has_encoded_text(text: str) -> bool:
-    """Return whether text can hold a name, a sign or a scheme that is percent-encoded."""
-    return _ENCODED_TEXT_RE.search(text) is not None
+    """Return whether text is percent-encoded and can hold a secret with a name."""
+    return _ENCODED_TEXT_RE.search(text) is not None and _NAMED_TEXT_RE.search(text) is not None
 
 
 def build_decoded_view(text: str) -> View:
