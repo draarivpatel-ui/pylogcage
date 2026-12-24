@@ -55,7 +55,7 @@ def read_text(path):
 
 class TestPackageHygiene(PylogcageTestCase):
     def test_version(self):
-        self.assertEqual(pylogcage.__version__, "1.1.0")
+        self.assertEqual(pylogcage.__version__, "1.1.1")
 
     def test_public_api_exports(self):
         expected = {
@@ -73,7 +73,7 @@ class TestPackageHygiene(PylogcageTestCase):
     def test_pyproject_name_version(self):
         text = read_text(os.path.join(ROOT, "pyproject.toml"))
         self.assertIn('name = "pylogcage"', text)
-        self.assertIn('version = "1.1.0"', text)
+        self.assertIn('version = "1.1.1"', text)
 
     def test_pyproject_python_and_dependencies(self):
         text = read_text(os.path.join(ROOT, "pyproject.toml"))
@@ -126,7 +126,7 @@ class TestPackageHygiene(PylogcageTestCase):
         self.assertIn("LogCageFilter", text)
         self.assertIn("SafeJsonFormatter", text)
         self.assertIn("format_safe_json_log", text)
-        self.assertIn("PyPI publication is pending", text)
+        self.assertIn("python3 -m pip install pylogcage", text)
 
     def test_license_mit(self):
         text = read_text(os.path.join(ROOT, "LICENSE"))

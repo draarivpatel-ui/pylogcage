@@ -18,21 +18,23 @@ from .sanitizer import (
 def sanitize_line_with_config(text: str, config: CageConfig) -> str:
     """Sanitize one line using an already validated configuration.
 
-    The ordering is a security invariant: terminal sequences are removed,
-    secrets are redacted in a control-obfuscation-resistant view, remaining
-    unsafe characters are escaped or stripped, and only then is the bounded
-    output truncated. Redaction therefore cannot be bypassed by truncation.
+    The ordering is a security invariant: secrets are redacted in views without
+    terminal sequences and control characters, terminal sequences are removed,
+    remaining unsafe characters are escaped or stripped, and only then is the
+    bounded output truncated. Redaction therefore cannot be bypassed by codes or
+    by truncation.
     """
     if not isinstance(text, str):
         raise LogCageInputError("text must be a str")
-    working = strip_terminal_sequences(text)
     if config.redact:
         working = redact_control_insensitive(
-            working,
+            text,
             extra_secrets=config.extra_secrets,
             pii=config.pii,
             replacement=config.replacement,
         )
+    else:
+        working = strip_terminal_sequences(text)
     chunks = neutralize_chunks(working, config.mode)
     return truncate_atomic_chunks(chunks, config.max_length, config.truncation_marker)
 
@@ -89,7 +91,7 @@ class LogCage:
         if not isinstance(text, str):
             raise LogCageInputError("text must be a str")
         return redact_control_insensitive(
-            strip_terminal_sequences(text),
+            text,
             extra_secrets=self.config.extra_secrets,
             pii=self.config.pii,
             replacement=self.config.replacement,

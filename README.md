@@ -4,19 +4,13 @@
 
 ## Install
 
-PyPI publication is pending final review. The package name `pylogcage` was verified as unclaimed before release preparation, but it is not installable from PyPI until the first trusted publication is made. Until then, install from the public GitHub repository or use a source checkout:
-
 ```bash
-python3 -m pip install git+https://github.com/draarivpatel-ui/pylogcage.git
+python3 -m pip install pylogcage
 ```
 
-For local development:
+For a source checkout, use `python3 -m pip install .`.
 
-```bash
-python3 -m pip install .
-```
-
-For use directly from a source checkout:
+To run the tests from a source checkout:
 
 ```bash
 PYTHONPATH=src python3 -m unittest discover -s tests
@@ -30,7 +24,7 @@ PYTHONPATH=src python3 -m unittest discover -s tests
 - Reorder or hide text with bidi controls, zero-width format characters, noncharacters, or lone UTF-16 surrogate code points.
 - Move the cursor, change colors, create hyperlinks, write clipboard content, or otherwise control a terminal with ANSI CSI, OSC, DCS, SOS, PM, APC, or 8-bit C1 sequences.
 - Leak URL userinfo, authorization tokens, cookies, key-value secrets, compact JWTs, PEM private keys, common vendor-shaped tokens, or caller-supplied secrets.
-- Evade redaction by interrupting a secret with unsafe control or invisible format characters.
+- Evade redaction by putting terminal codes, unsafe control characters or invisible format characters in front of a secret or inside it, or a line break or a color code that is written out in JSON text, such as `\n` or `\u001b[32m`.
 - Evade redaction through truncation. Redaction always runs before truncation.
 - Produce multiline or oversized structured logs.
 
@@ -199,7 +193,7 @@ File audit uses `os.open` and `os.fstat` and rejects symlinks, FIFOs, devices, d
 ## Security properties and limits
 
 - Terminal sequence stripping is a linear single pass and does not use nested or catastrophic regular expressions.
-- Redaction happens before neutralization and truncation through a control-resistant detection view.
+- Redaction happens before neutralization and truncation, on views of the text without codes and invisible characters. A terminal code that is cut off in the middle can be read in more than one way. The likely ones are tried. If such a rest stands inside a secret, directly in front of a digit, the secret can stay readable.
 - Standalone authorization-scheme redaction is intentionally conservative for alphabetic text and has an 8-character minimum length floor. Standalone `Bearer` or `Basic` tokens shorter than 8 characters can remain visible, including mixed-shape tokens containing digits or punctuation. At or above that floor, mixed-shape tokens and tokens of at least 24 characters are redacted in any scheme case. An 8-to-23-character alphabetic token is redacted only after canonical `Bearer` or `Basic` context, or uppercase `BEARER` or `BASIC` context, and is suppressed for common prose terms. Full `Authorization:` header context remains stronger and case-insensitive and still redacts short values. For other schemes and raw values the header rule redacts `Token`, `ApiKey`, `Digest` and similar credentials, quoted values, and unquoted values that look like a token (at least 8 characters with a digit or symbol, or at least 24). A short unquoted value with an unknown scheme can remain visible.
 - Truncation never splits a visible escape token.
 - Structured sanitization never mutates caller input.
@@ -215,4 +209,4 @@ PYTHONPATH=src python3 -m unittest discover -s tests
 python3 -m build
 ```
 
-The standard-library test suite currently contains 675 tests. The project supports Python 3.9 through 3.13. Contributions must keep the runtime dependency-free and must not introduce dynamic typing syntax or standard-library modules unavailable on Python 3.9.
+The standard-library test suite currently contains 688 tests. The project supports Python 3.9 through 3.13. Contributions must keep the runtime dependency-free and must not introduce dynamic typing syntax or standard-library modules unavailable on Python 3.9.

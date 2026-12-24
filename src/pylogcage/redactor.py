@@ -4,17 +4,16 @@ from __future__ import annotations
 import base64
 import re
 from dataclasses import dataclass
-from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from .errors import LogCageInputError, invalid_options
 from .sanitizer import (
     DEFAULT_REPLACEMENT,
-    detection_view,
     is_unsafe_control_or_format_char,
-    map_detection_span,
-    strip_terminal_sequences,
+    terminal_free_positions,
     validate_marker,
 )
+from .views import PARAMETERS, START, WHOLE, View, add_boundary_hints, build_view, original_span, view_needed
 
 MAX_EXTRA_SECRETS = 64
 MAX_EXTRA_SECRET_LENGTH = 4096
@@ -133,33 +132,6 @@ def _word_boundary_before(text: str, index: int) -> bool:
     return not _is_ascii_alnum(cp) and cp != 95
 
 
-def _select_nonoverlapping_spans(spans: Iterable[Span]) -> List[Span]:
-    unique = set()
-    for start, end, kind in spans:
-        if start < end:
-            unique.add((start, end, kind))
-    longest_first = sorted(unique, key=lambda item: (-(item[1] - item[0]), item[0], item[2]))
-    # Selected spans never overlap, so ordered by start their ends are ordered
-    # too and only the nearest span starting before ``end`` can overlap.
-    selected = []  # type: List[Span]
-    selected_starts = []  # type: List[int]
-    for span in longest_first:
-        start, end, _kind = span
-        low, high = 0, len(selected_starts)
-        while low < high:
-            middle = (low + high) // 2
-            if selected_starts[middle] < end:
-                low = middle + 1
-            else:
-                high = middle
-        position = low
-        if position > 0 and selected[position - 1][1] > start:
-            continue
-        selected_starts.insert(position, start)
-        selected.insert(position, span)
-    return selected
-
-
 def _merge_overlapping_spans(spans: Iterable[Span]) -> List[Span]:
     ordered = sorted((span for span in spans if span[0] < span[1]), key=lambda item: (item[0], item[1]))
     merged = []  # type: List[Span]
@@ -172,65 +144,74 @@ def _merge_overlapping_spans(spans: Iterable[Span]) -> List[Span]:
     return merged
 
 
-def _apply_spans(text: str, spans: Sequence[Span], replacement: str) -> str:
-    if not spans:
-        return text
+def _apply_spans(text: str, spans: Sequence[Span], replacement: str, positions: Sequence[int]) -> str:
+    """Return the characters of text at positions, with the replacement for every span.
+
+    A span without any of these positions is inside a removed code and gets no
+    replacement. ``positions`` comes from the original text, so a replacement
+    cannot turn a rest of a code into another one, or bring back what it hid.
+    """
     out = []  # type: List[str]
     cursor = 0
+    count = len(positions)
     for start, end, _kind in _merge_overlapping_spans(spans):
-        if start < cursor:
-            continue
-        out.append(text[cursor:start])
-        out.append(replacement)
-        cursor = end
-    out.append(text[cursor:])
+        while cursor < count and positions[cursor] < start:
+            out.append(text[positions[cursor]])
+            cursor += 1
+        if cursor < count and positions[cursor] < end:
+            out.append(replacement)
+            while cursor < count and positions[cursor] < end:
+                cursor += 1
+    out.extend(text[index] for index in positions[cursor:])
     return "".join(out)
 
 
-def _collapsed_detection_view(text: str) -> Tuple[str, List[int]]:
-    """Remove every unsafe control or format char for fail-closed detection.
+def _plain_view(text: str, positions: Sequence[int], line_break: str = "\n", other: str = "") -> View:
+    """Build a view of the characters at positions.
 
-    Unlike :func:`detection_view`, this view does not preserve line-break or
-    tab controls as syntax. It is used as a second detection pass so a secret
-    interrupted by those characters cannot survive as two raw fragments.
+    ``line_break`` is shown for line breaks, or a space for them and for every
+    other unsafe character, or nothing. Line breaks and tabs are syntax for the
+    detectors, but they can also stand inside a secret. Without them a secret in
+    two pieces is one again. With a space in their place, a caller secret or an
+    authorization scheme keeps its separator.
     """
     chars = []  # type: List[str]
-    mapping = []  # type: List[int]
-    for index, ch in enumerate(text):
+    starts = []  # type: List[int]
+    for index in positions:
+        ch = text[index]
         if is_unsafe_control_or_format_char(ch):
-            continue
+            if ch not in "\t\n\r\x85\u2028\u2029":
+                ch = other
+            elif line_break != "\n" or ch in "\x85\u2028\u2029":
+                ch = line_break
+            if not ch:
+                continue
         chars.append(ch)
-        mapping.append(index)
-    return "".join(chars), mapping
+        starts.append(index)
+    return View("".join(chars), starts, [index + 1 for index in starts], (), False)
 
 
-def _whitespace_normalized_detection_view(text: str) -> Tuple[str, List[int]]:
-    """Replace every unsafe control or format char with one ASCII space.
-
-    Some secret grammar separators are themselves whitespace, most importantly
-    the space after an authorization scheme or inside a caller-supplied secret.
-    The collapsed view intentionally joins control-interrupted fragments, but
-    that join would erase those separators. This complementary view preserves
-    separator shape while remaining control-resistant.
-    """
-    chars = []  # type: List[str]
-    mapping = []  # type: List[int]
-    for index, ch in enumerate(text):
-        if is_unsafe_control_or_format_char(ch):
-            chars.append(" ")
-        else:
-            chars.append(ch)
-        mapping.append(index)
-    return "".join(chars), mapping
-
-
-def _detection_view_specs(text: str) -> List[Tuple[Callable[[str], Tuple[str, List[int]]], bool]]:
-    """Return detection view factories paired with cookie-detection flags."""
-    specs = [(detection_view, True)]  # type: List[Tuple[Callable[[str], Tuple[str, List[int]]], bool]]
-    if any(is_unsafe_control_or_format_char(ch) for ch in text):
-        specs.append((_whitespace_normalized_detection_view, False))
-        specs.append((_collapsed_detection_view, False))
-    return specs
+def _detection_views(text: str, positions: Sequence[int], hint_digits: bool, include_raw: bool) -> List[Tuple[View, bool]]:
+    """Return the views to search, each with whether its lines are still apart."""
+    views = []  # type: List[Tuple[View, bool]]
+    everything = range(len(text))
+    for places in (positions, everything) if include_raw and len(positions) < len(text) else (positions,):
+        views.append((_plain_view(text, places), True))
+        if any(is_unsafe_control_or_format_char(text[index]) for index in places):
+            views.append((_plain_view(text, places, " ", " "), False))
+            views.append((_plain_view(text, places, ""), False))
+    if include_raw and view_needed(text):
+        views.append((View(text, everything, range(1, len(text) + 1), (), False), True))
+    if not view_needed(text):
+        return views
+    for reading in (WHOLE, PARAMETERS, START):
+        view = build_view(text, reading)
+        for candidate in (view, add_boundary_hints(view, _SECRET_START_RE, hint_digits)):
+            if not any(lines_apart and other.text == candidate.text for other, lines_apart in views):
+                views.append((candidate, True))
+        if not view.removed:
+            break
+    return views
 
 
 def _is_pem_label_char(cp: int) -> bool:
@@ -402,7 +383,10 @@ _COOKIE_CANDIDATE_RE = re.compile(
 )
 
 
-def detect_cookie_spans(text: str) -> List[Span]:
+_WRITTEN_BREAK_RE = re.compile(r"\\[nr]")
+
+
+def detect_cookie_spans(text: str, replacement: str = "") -> List[Span]:
     spans = []  # type: List[Span]
     n = len(text)
     covered_through = -1
@@ -424,14 +408,19 @@ def detect_cookie_spans(text: str) -> List[Span]:
                 opening = None
         if opening is None:
             cursor = value_start = separator.end()
-            while cursor < n and text[cursor] not in "\r\n":
-                cursor += 1
+            # A line that was masked and escaped before, by the filter in front of the formatter, ends there.
+            if replacement and text.startswith(replacement, cursor) and _WRITTEN_BREAK_RE.match(text, cursor + len(replacement)):
+                cursor += len(replacement)
+            else:
+                line_end = _LINE_END_RE.search(text, cursor)
+                cursor = line_end.start() if line_end else n
         if cursor > value_start:
             spans.append((value_start, cursor, "cookie_header"))
             covered_through = cursor
     return spans
 
 
+_LINE_END_RE = re.compile(r"[\r\n]")
 _COOKIE_SEPARATOR_RE = re.compile(r"(?:\\*[\"'])?[ \t\r\n]*(?:=>|:)[ \t\r\n]*(?:[bBuU]{1,2}(?=\\*[\"']))?")
 _AFTER_HEADER_VALUE_RE = re.compile(r"(?![\\\"' \t]*;)[ \t]*(?=[,}\]):\\\"'\r\n]|\Z)")
 _AUTH_HEADER_RE = re.compile(
@@ -444,7 +433,23 @@ _AUTH_TOKEN_SCHEMES = frozenset((
     "token", "apikey", "api-key", "key", "jwt", "dpop", "negotiate", "ntlm", "hmac", "bot",
     "sso-key", "splunk", "sharedkey", "sharedkeylite", "sharedaccesssignature", "privatetoken",
 ))
-_AUTH_PARAMETER_SCHEMES = frozenset(("digest", "oauth", "hawk", "signature", "mac", "vapid", "aws4-hmac-sha256"))
+_AUTH_PARAMETER_SCHEMES = frozenset(("digest", "oauth", "hawk", "signature", "mac", "vapid", "mutual", "scram-sha-1", "scram-sha-256", "aws4-hmac-sha256"))
+
+
+_AUTH_QUOTED_PARAMETER_RE = re.compile(r"[A-Za-z0-9_-]+[ \t]*=[ \t]*\\*[\"']")
+_HEADER_END_SCAN_RE = re.compile(r"[\r\n\"]|\\+[nr]?")
+
+
+def _header_value_end(text: str, start: int) -> int:
+    """Return the end of an unquoted header value: a line break, or a written one outside quotes."""
+    quoted = False
+    for match in _HEADER_END_SCAN_RE.finditer(text, start):
+        found = match.group(0)
+        if found == '"':
+            quoted = not quoted
+        elif found in "\r\n" or (not quoted and found[-1] in "nr"):
+            return match.start()
+    return len(text)
 
 
 def detect_authorization_header_spans(text: str, line_breaks_kept: bool = True) -> List[Span]:
@@ -464,7 +469,7 @@ def detect_authorization_header_spans(text: str, line_breaks_kept: bool = True) 
             start = opening.end()
             end, _resume = _quoted_value_end(text, start, len(opening.group(1)), opening.group(2))
         else:
-            end = min((index for index in (text.find("\n", start), text.find("\r", start)) if index >= 0), default=len(text))
+            end = _header_value_end(text, start)
         covered_through = end
         scheme = _AUTH_SCHEME_RE.match(text, start, end)
         name = scheme.group(1).lower() if scheme else ""
@@ -472,7 +477,10 @@ def detect_authorization_header_spans(text: str, line_breaks_kept: bool = True) 
             if opening is not None and scheme.end() < end:
                 spans.append((scheme.end(), end, "authorization_token"))
             continue
-        if name in _AUTH_PARAMETER_SCHEMES and (line_breaks_kept or opening is not None) and text.find("=", scheme.end(), end) >= 0:
+        if (line_breaks_kept or opening is not None) and scheme and (
+            (name in _AUTH_PARAMETER_SCHEMES and text.find("=", scheme.end(), end) >= 0)
+            or _AUTH_QUOTED_PARAMETER_RE.match(text, scheme.end(), end)
+        ):
             spans.append((scheme.end(), end, "authorization_token"))
             continue
         credential = _AUTH_CREDENTIAL_RE.match(text, scheme.end(), end) if scheme else None
@@ -494,6 +502,16 @@ _GENERIC_SECRET_KEYS = tuple(sorted((
     "xsrftoken", "sessionid", "creditcard", "accesskey", "password", "passwd",
     "apikey", "secret", "token", "ssn", "pwd",
 ), key=lambda item: (-len(item), item)))
+
+
+# What a detector needs a word boundary in front of.
+_SECRET_START_RE = re.compile(
+    r"[_-]{0,8}(?:" + "|".join("[_-]{0,8}".join(key) for key in _GENERIC_SECRET_KEYS) + r")[\\\"'\]]{0,8}[ \t]{0,64}[:=]"
+    r"|(?:proxy-)?authorization|(?:set-)?cookie|(?:bearer|basic)[ \t]"
+    r"|A[A-Z]{3}[A-Z0-9]{16}|gh[pousr]_|github_pat_|glpat-|[sr]k_(?:live|test)_|whsec_|xox[baprs]-|xapp-|sk-|npm_|pypi-"
+    r"|AIza|dop_v1_|[0-9]{8,10}:|eyJ",
+    re.IGNORECASE | re.ASCII,
+)
 
 
 _GENERIC_KEYS_BY_FIRST = {}
@@ -725,7 +743,7 @@ def detect_extra_secret_spans(text: str, secrets: Sequence[SecretValue]) -> List
             pattern = re.compile(pattern_text, flags)
             for match in pattern.finditer(text):
                 matches.append((match.start(), match.end(), "extra_secret"))
-    return _select_nonoverlapping_spans(matches)
+    return matches
 
 
 _EMAIL_RE = re.compile(r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,63}(?![A-Za-z0-9._%+-])")
@@ -812,12 +830,13 @@ def detect_pii_spans(text: str, flags: PIIFlags) -> List[Span]:
     return spans
 
 
-def detect_secret_spans(text: str, *, extra_secrets: Sequence[SecretValue] = (), pii: PIIFlags = PIIFlags(), include_cookie: bool = True) -> List[Span]:
+def detect_secret_spans(text: str, *, extra_secrets: Sequence[SecretValue] = (), pii: PIIFlags = PIIFlags(),
+                        include_cookie: bool = True, replacement: str = "") -> List[Span]:
     """Detect secret spans in already control-normalized text.
 
-    The returned spans are non-overlapping and sorted. Detector regexes are
-    fixed-shape and bounded; no nested quantifiers or catastrophic backtracking
-    constructs are used.
+    The returned spans can overlap. Detector regexes are fixed-shape and
+    bounded; no nested quantifiers or catastrophic backtracking constructs are
+    used.
     """
     spans = []  # type: List[Span]
     spans.extend(detect_pem_spans(text))
@@ -825,34 +844,50 @@ def detect_secret_spans(text: str, *, extra_secrets: Sequence[SecretValue] = (),
     spans.extend(detect_auth_scheme_spans(text))
     spans.extend(detect_authorization_header_spans(text, include_cookie))
     if include_cookie:
-        spans.extend(detect_cookie_spans(text))
+        spans.extend(detect_cookie_spans(text, replacement))
     spans.extend(detect_generic_key_value_spans(text))
     spans.extend(detect_jwt_spans(text))
     spans.extend(detect_vendor_token_spans(text))
     spans.extend(detect_extra_secret_spans(text, extra_secrets))
     spans.extend(detect_pii_spans(text, pii))
-    return _select_nonoverlapping_spans(spans)
+    return spans
+
+
+def _visible_secrets(secrets: Sequence[SecretValue]) -> Tuple[SecretValue, ...]:
+    """Add caller secrets as a reader sees them. A very short rest would match too much."""
+    output = list(secrets)
+    for secret in secrets:
+        if view_needed(secret.text):
+            view = build_view(secret.text)
+            if view.removed and len(view.text) >= 8:
+                output.append(SecretValue(view.text, view.text.encode("utf-8", "surrogatepass")))
+    return tuple(output)
 
 
 def redact_control_insensitive(text: str, *, extra_secrets: Sequence[SecretValue] = (),
-                               pii: PIIFlags = PIIFlags(), replacement: str = DEFAULT_REPLACEMENT) -> str:
-    """Redact secrets even when unsafe control characters interrupt them.
+                               pii: PIIFlags = PIIFlags(), replacement: str = DEFAULT_REPLACEMENT,
+                               codes_stay: bool = False) -> str:
+    """Redact secrets even when codes or unsafe characters interrupt them.
 
-    Detection is performed on a view that removes zero-width/control characters
-    while retaining line separators. Matches are then mapped back to the
-    original string, so the redaction consumes the obfuscating characters along
-    with the secret instead of leaking fragments.
+    Detection runs on views of the text without terminal codes and invisible
+    characters. Matches are then mapped back to the original string, so the
+    redaction consumes the codes along with the secret instead of leaking
+    fragments. Codes elsewhere are removed too, unless ``codes_stay`` is set.
     """
     replacement = validate_replacement(replacement)
+    hint_digits = pii.email or pii.luhn_card or pii.ssn or pii.ipv4
+    include_raw = codes_stay or any(view_needed(secret.text) for secret in extra_secrets)
+    extra_secrets = _visible_secrets(extra_secrets)
     original_spans = []  # type: List[Span]
-    for view_factory, include_cookie in _detection_view_specs(text):
-        view, mapping = view_factory(text)
-        detected = detect_secret_spans(view, extra_secrets=extra_secrets, pii=pii, include_cookie=include_cookie)
-        for start, end, kind in detected:
-            original_start, original_end = map_detection_span(mapping, start, end)
-            original_spans.append((original_start, original_end, kind))
-    selected = _select_nonoverlapping_spans(original_spans)
-    return _apply_spans(text, _merge_overlapping_spans(selected), replacement)
+    positions = terminal_free_positions(text)
+    for view, lines_apart in _detection_views(text, positions, hint_digits, include_raw):
+        for start, end, kind in detect_secret_spans(view.text, extra_secrets=extra_secrets, pii=pii,
+                                                    include_cookie=lines_apart, replacement=replacement):
+            if start < end:
+                original_start, original_end = original_span(view, start, end)
+                original_spans.append((original_start, original_end, kind))
+    # Every span counts in full. Dropping one that overlaps another would leave a part of it readable.
+    return _apply_spans(text, original_spans, replacement, range(len(text)) if codes_stay else positions)
 
 
 def redact_secrets(text: str, *, extra_secrets: Optional[Iterable[object]] = None,
@@ -860,8 +895,8 @@ def redact_secrets(text: str, *, extra_secrets: Optional[Iterable[object]] = Non
                    replacement: str = DEFAULT_REPLACEMENT, strip_terminal: bool = True) -> str:
     """Redact common secrets and caller-supplied secrets from text.
 
-    Terminal escape sequences are stripped first by default because they are a
-    practical obfuscation channel in logs. This function is a redactor, not a
+    Terminal escape sequences do not hide a secret, and they are stripped from
+    the result by default. This function is a redactor, not a
     full CWE-117 sanitizer; use :func:`pylogcage.sanitize_log_line` for log
     output.
     """
@@ -870,17 +905,12 @@ def redact_secrets(text: str, *, extra_secrets: Optional[Iterable[object]] = Non
     replacement = validate_replacement(replacement)
     secrets = normalize_extra_secrets(extra_secrets)
     flags = normalize_pii(redact_pii, pii)
-    working = strip_terminal_sequences(text) if strip_terminal else text
-    return redact_control_insensitive(working, extra_secrets=secrets, pii=flags, replacement=replacement)
+    return redact_control_insensitive(text, extra_secrets=secrets, pii=flags, replacement=replacement, codes_stay=not strip_terminal)
 
 
 def secret_finding_kinds(text: str) -> List[str]:
     """Return secret finding type names without exposing any secret content."""
-    working = strip_terminal_sequences(text)
     kinds = set()
-    for view_factory, include_cookie in _detection_view_specs(working):
-        view, _mapping = view_factory(working)
-        kinds.update(
-            kind for _start, _end, kind in detect_secret_spans(view, include_cookie=include_cookie)
-        )
+    for view, lines_apart in _detection_views(text, terminal_free_positions(text), False, False):
+        kinds.update(kind for _start, _end, kind in detect_secret_spans(view.text, include_cookie=lines_apart))
     return sorted(kinds)
