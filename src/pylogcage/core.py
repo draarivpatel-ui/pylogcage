@@ -1,6 +1,7 @@
 """Public sanitizing pipeline and reusable LogCage configuration object."""
 from __future__ import annotations
 
+import logging
 from typing import Any, Iterable, Optional
 
 from .config import CageConfig, make_config
@@ -117,14 +118,14 @@ class LogCage:
     def format_safe_json_log(self, level: object, message: object, meta: Any = None) -> str:
         return self.format_json(level, message, meta)
 
-    def logging_filter(self) -> "object":
+    def logging_filter(self) -> logging.Filter:
         from .logging_integration import LogCageFilter
         return LogCageFilter(cage=self)
 
-    def json_formatter(self) -> "object":
+    def json_formatter(self) -> logging.Formatter:
         from .logging_integration import SafeJsonFormatter
         return SafeJsonFormatter(cage=self)
 
-    def text_formatter(self, fmt: Optional[str] = None, datefmt: Optional[str] = None) -> "object":
+    def text_formatter(self, fmt: Optional[str] = None, datefmt: Optional[str] = None) -> logging.Formatter:
         from .logging_integration import SafeTextFormatter
         return SafeTextFormatter(fmt=fmt, datefmt=datefmt, cage=self)

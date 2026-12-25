@@ -4,6 +4,7 @@ import io
 import json
 import logging
 import unittest
+from typing import get_type_hints
 
 from pylogcage import LogCage, LogCageFilter, SafeJsonFormatter, SafeTextFormatter
 from pylogcage.logging_integration import format_message_safely
@@ -255,6 +256,15 @@ class TestSafeTextFormatter(PylogcageTestCase):
 
 
 class TestLogCageIntegrationHelpers(PylogcageTestCase):
+    def test_cage_factory_annotations_fit_logging_handlers(self):
+        for factory, expected in (
+            (LogCage.logging_filter, logging.Filter),
+            (LogCage.json_formatter, logging.Formatter),
+            (LogCage.text_formatter, logging.Formatter),
+        ):
+            with self.subTest(factory=factory.__name__):
+                self.assertTrue(issubclass(get_type_hints(factory)["return"], expected))
+
     def test_cage_logging_filter_type(self):
         self.assertIsInstance(LogCage().logging_filter(), LogCageFilter)
 
