@@ -51,6 +51,13 @@ class TestFormatMessageSafely(PylogcageTestCase):
 
 
 class TestLogCageFilter(PylogcageTestCase):
+    def test_named_filter_obeys_logger_hierarchy(self):
+        handler = logging.StreamHandler(io.StringIO())
+        handler.addFilter(LogCageFilter(name="app"))
+        for name in ("app", "app.worker", "apple", "other"):
+            handler.handle(make_record("line\nbreak", name=name))
+        self.assertEqual(handler.stream.getvalue(), "line\\nbreak\n" * 2)
+
     def test_filter_returns_true(self):
         self.assertIs(LogCageFilter().filter(make_record()), True)
 

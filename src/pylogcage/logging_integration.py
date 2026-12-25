@@ -88,6 +88,8 @@ class LogCageFilter(logging.Filter):
         self.cage = cage if cage is not None else LogCage(**options)
 
     def filter(self, record: logging.LogRecord) -> bool:
+        if not super().filter(record):
+            return False
         try:
             formatted = format_message_safely(record.msg, record.args)
             record.msg = sanitize_line_with_config(formatted, self.cage.config)
