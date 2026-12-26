@@ -2,6 +2,13 @@
 
 All notable changes to this project are listed here. Versions follow Semantic Versioning.
 
+## [1.1.3] - 2026-12-26
+
+### Fixed
+
+- `LogCageFilter(name="app")` now follows the logger hierarchy. It accepts `app` and `app.worker`, but not `apple` or unrelated loggers.
+- `LogCage.logging_filter`, `json_formatter` and `text_formatter` now declare their actual `logging.Filter` and `logging.Formatter` return types.
+
 ## [1.1.2] - 2026-12-24
 
 ### Security
