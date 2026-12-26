@@ -8,7 +8,7 @@ from typing import Any, Dict, Optional, Tuple
 
 from .core import LogCage, sanitize_line_with_config
 from .jsonlog import format_json_with_config
-from .record import sanitize_record_with_config
+from .record import _safe_str, sanitize_record_with_config
 
 _STANDARD_RECORD_ATTRIBUTES = frozenset((
     "name", "msg", "args", "levelname", "levelno", "pathname", "filename",
@@ -16,13 +16,6 @@ _STANDARD_RECORD_ATTRIBUTES = frozenset((
     "created", "msecs", "relativeCreated", "thread", "threadName", "processName",
     "process", "message", "asctime", "taskName",
 ))
-
-
-def _safe_str(value: Any) -> str:
-    try:
-        return str(value)
-    except Exception:
-        return "[Unstringable " + type(value).__name__ + "]"
 
 
 def _safe_repr(value: Any) -> str:
