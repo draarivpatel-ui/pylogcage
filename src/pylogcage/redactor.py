@@ -372,14 +372,6 @@ def detect_auth_scheme_spans(text: str) -> List[Span]:
     return spans
 
 
-def _cookie_name_length(text: str, index: int) -> int:
-    if _starts_case_insensitive(text, index, "set-cookie"):
-        return len("set-cookie")
-    if _starts_case_insensitive(text, index, "cookie"):
-        return len("cookie")
-    return 0
-
-
 def _loose_cookie_name_pattern(name: str) -> str:
     return r"[\t\r\n]*".join(re.escape(ch) for ch in name)
 

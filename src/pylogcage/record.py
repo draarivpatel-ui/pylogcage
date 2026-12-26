@@ -133,7 +133,6 @@ def _key_decision(raw_key: Any, safe_key: str, path: Tuple[str, ...], config: Ca
 def _sanitize_mapping(value: Mapping[Any, Any], depth: int, path: Tuple[str, ...], state: _RecordState, config: CageConfig) -> Dict[str, Any]:
     output = {}  # type: Dict[str, Any]
     count = 0
-    total = 0
     truncated = False
     try:
         iterator = iter(value.items())
@@ -147,7 +146,6 @@ def _sanitize_mapping(value: Mapping[Any, Any], depth: int, path: Tuple[str, ...
         except Exception:
             truncated = True
             break
-        total += 1
         if count >= config.max_keys:
             truncated = True
             break

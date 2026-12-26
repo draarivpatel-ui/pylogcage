@@ -7,14 +7,7 @@ from typing import Any, Dict, Optional
 from .config import CageConfig, make_config
 from .core import sanitize_line_with_config
 from .errors import LogCageOutputInvariantError
-from .record import sanitize_record_with_config
-
-
-def _safe_str(value: Any) -> str:
-    try:
-        return str(value)
-    except Exception:
-        return "[Unstringable " + type(value).__name__ + "]"
+from .record import _safe_str, sanitize_record_with_config
 
 
 def _render_json(entry: Dict[str, Any]) -> str:
