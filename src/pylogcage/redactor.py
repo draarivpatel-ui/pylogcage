@@ -1129,9 +1129,15 @@ _OTHER_SIGN_RE = re.compile(r"[^A-Za-z0-9._~+/=|-]")
 _HEADER_IN_FRONT_RE = re.compile(r"(?<![A-Za-z0-9_])authorization[\"']?[ \t]*:[ \t]*[\"']?\Z", re.IGNORECASE | re.ASCII)
 _PLACEHOLDER_RE = re.compile(r"<[A-Za-z ._-]*>?\Z")
 # Everything attached to a Bearer or Basic value belongs to it. A field with a value stays: ,name=value
+# A name has at most two digits. Inside the name a sign and a letter stand behind them, as in http2_stream.
+# An address such as ::1 and an empty pair of quotes are values too, if nothing else is attached to them.
+_VALUE_END = r"(?=[.:!?]?(?:[\s\x00-\x1f\x85\"'\\,;&|<>()\[\]{}]|$))"
 _ATTACHED_STOP_RE = re.compile(
     r"[\s\x00-\x1f\x85\"'\\<()\[\]{}]|(?<!-)>"
-    r"|[,;&|][A-Za-z_][A-Za-z_.-]{0,31}[0-9]{0,2}[=:](?=(?:\\*[\"'])?[^\s\x00-\x1f\x85\"'\\,;&|=:.!?<>)\]}])"
+    r"|[,;&|](?!(?:[A-Za-z_.-]{0,32}[0-9]){3})[A-Za-z_](?:[A-Za-z_.-]|[0-9](?=[0-9]?[_.-][A-Za-z])){0,31}[0-9]{0,2}[=:]"
+    r"(?=(?:\\*[\"'])?(?:[^\s\x00-\x1f\x85\"'\\,;&|=:.!?<>)\]}]"
+    r"|::(?:(?:[0-9A-Fa-f]{1,4}:){0,6}(?:[0-9A-Fa-f]{1,4}|[0-9]{1,3}(?:\.[0-9]{1,3}){3}))?" + _VALUE_END + ")"
+    r"|\\*(?:\"\\*\"|'\\*')" + _VALUE_END + ")"
 )
 ATTACHED = "attached"  # the kind of such a place
 _SENTENCE_SIGNS = ".,;:!?`\u2026\u201c\u201d\u2018\u2019\u00bb\u3001\u3002"

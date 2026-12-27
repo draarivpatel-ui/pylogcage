@@ -137,7 +137,8 @@ class TokenSignsTests(PylogcageTestCase):
             return time.perf_counter() - started
 
         for first, unit in (("https://a.test/", "Bearer abc12345:x/"), ("https://a.test/Bearer abc12345", "/Bearer:x"),
-                            ("Bearer abc12345", ",a_b"), ("Authorization: Bearer abc12345", ",x(a"), ("Bearer abc12345", "%2Ftoken=")):
+                            ("Bearer abc12345", ",a_b"), ("Authorization: Bearer abc12345", ",x(a"), ("Bearer abc12345", "%2Ftoken="),
+                            ("Bearer abc12345", ",a_b2_c.d3-"), ("Bearer abc12345", ",x=::1:2:3:4:5:6:"), ("Bearer abc12345", ",ab=:\\")):
             with self.subTest(unit=unit):
                 short = min(seconds(first, unit, 10000) for _ in range(3))
                 # Eight times the length. A quadratic scan would take 64 times as long.

@@ -6,7 +6,7 @@ All notable changes to this project are listed here. Versions follow Semantic Ve
 
 ### Security
 
-- In 1.1.3 and earlier, a part of a `Bearer` or `Basic` token could stay readable when the token holds other signs without a space. Now the rest of the token is redacted too, up to the next blank, quote, bracket, backslash, `<` or `>`. What follows one of these signs stays readable, and so does a field such as `,user=bob`. Update to this version. Look again at logs that an earlier version cleaned, and replace each token that is still partly readable. Cleaning such a log again does not remove what was left behind `[REDACTED]`.
+- In 1.1.3 and earlier, a part of a `Bearer` or `Basic` token could stay readable when the token holds other signs without a space. Now the rest of the token is redacted too, up to the next blank, quote, bracket, backslash, `<` or `>` (not the `>` of `->`). What follows one of these signs stays readable, and so does a field with a value, such as `,user=bob`, `,client_ip=::1`, `,user=""` or `,http2_stream=5`. Update to this version. Look again at logs that an earlier version cleaned, and replace each token that is still partly readable. Cleaning such a log again does not remove what was left behind `[REDACTED]`.
 
 ## [1.1.3] - 2026-12-26
 
