@@ -13,7 +13,7 @@ from .sanitizer import (
     terminal_free_positions,
     validate_marker,
 )
-from .views import PARAMETERS, START, WHOLE, View, add_boundary_hints, build_decoded_view, build_view, has_encoded_text, original_span, view_needed
+from .views import PARAMETERS, START, START_HINT, WHOLE, View, add_boundary_hints, build_decoded_view, build_view, has_encoded_text, original_span, view_needed
 
 MAX_EXTRA_SECRETS = 64
 MAX_EXTRA_SECRET_LENGTH = 4096
@@ -1038,7 +1038,7 @@ def _parameter_list_end(text: str, line_end: int) -> int:
         end = _header_value_end(text, following.end())
 
 
-def _added_header_spans(text: str, replacement: str) -> List[Span]:
+def _added_header_spans(text: str, replacement: str, ends: Optional[Sequence[int]]) -> List[Span]:
     spans = []  # type: List[Span]
     covered = 0
     line_end = -1
@@ -1105,6 +1105,8 @@ def _added_header_spans(text: str, replacement: str) -> List[Span]:
         if stop >= 0 and _looks_like_credential(text, cursor, stop) and not _DATE_OR_NUMBER_RE.match(text[cursor:min(stop, cursor + 64)]):
             spans.append((cursor, stop, "authorization_token"))
             covered = stop
+            if is_plain_scheme:
+                spans.append((cursor, _attached_end(text, stop, ends), "authorization_token"))
     return spans
 
 
@@ -1118,11 +1120,31 @@ _NUMBERED_TOKEN_RE = re.compile(r"[0-9]+\|")
 _OTHER_SIGN_RE = re.compile(r"[^A-Za-z0-9._~+/=|-]")
 _HEADER_IN_FRONT_RE = re.compile(r"(?<![A-Za-z0-9_])authorization[\"']?[ \t]*:[ \t]*[\"']?\Z", re.IGNORECASE | re.ASCII)
 _PLACEHOLDER_RE = re.compile(r"<[A-Za-z ._-]*>?\Z")
+# Everything attached to a Bearer or Basic value belongs to it. A field with a value stays: ,name=value
+_ATTACHED_STOP_RE = re.compile(
+    r"[\s\x00-\x1f\x85\"'\\<()\[\]{}]|(?<!-)>"
+    r"|[,;&|][A-Za-z_][A-Za-z_.-]{0,31}[0-9]{0,2}[=:](?=(?:\\*[\"'])?[^\s\x00-\x1f\x85\"'\\,;&|=:.!?<>)\]}])"
+)
+_SCHEME_WORD_RE = re.compile(r"(?:bearer|basic)(?:[\s+]|%20)", re.IGNORECASE | re.ASCII)
+_SENTENCE_SIGNS = ".,;:!?`\u2026\u201c\u201d\u2018\u2019\u00bb\u3001\u3002"
 
 
 def _is_header_scheme(text: str, index: int) -> bool:
     """Return whether an authorization header, also a quoted one, stands in front of index."""
     return _HEADER_IN_FRONT_RE.search(text, max(0, index - 80), index) is not None
+
+
+def _attached_end(text: str, end: int, ends: Optional[Sequence[int]]) -> int:
+    """Return where a Bearer or Basic value really ends. Sentence signs at its very end stay.
+
+    ``ends`` comes from the view and tells a blank that is only a hint from a real one. Without it the end stays.
+    """
+    if ends is None:
+        return end
+    stop = _ATTACHED_STOP_RE.search(text, end)
+    while stop and ends[stop.start()] == START_HINT:
+        stop = _ATTACHED_STOP_RE.search(text, stop.end())
+    return end + len(text[end:stop.start() if stop else len(text)].rstrip(_SENTENCE_SIGNS))
 
 
 def _added_scheme_spans(text: str, replacement: str) -> List[Span]:
@@ -1154,12 +1176,14 @@ def _added_scheme_spans(text: str, replacement: str) -> List[Span]:
 _COOKIE_PAIR_RE = re.compile(r"([\"'])(?:set-)?cookie\1[ \t]*=>[ \t]*(?=[\"'])", re.IGNORECASE | re.ASCII)
 
 
-def detect_added_spans(text: str, replacement: str = "") -> List[Span]:
+def detect_added_spans(text: str, replacement: str = "", ends: Optional[Sequence[int]] = None) -> List[Span]:
     if not _ADDED_HINT_RE.search(text):
         return []
     spans = _named_value_spans(text, replacement)
-    spans.extend(_added_header_spans(text, replacement))
-    spans.extend(_added_scheme_spans(text, replacement))
+    spans.extend(_added_header_spans(text, replacement, ends))
+    schemes = _added_scheme_spans(text, replacement)
+    spans.extend(schemes)
+    spans.extend((start, _attached_end(text, end, ends), kind) for start, end, kind in schemes + detect_auth_scheme_spans(text))
     for match in _COOKIE_PAIR_RE.finditer(text):
         opening = _OPENING_QUOTE_RE.match(text, match.end())
         end = _added_quoted_end(text, opening)
@@ -1180,6 +1204,8 @@ def _visible_secrets(secrets: Sequence[SecretValue]) -> Tuple[SecretValue, ...]:
 
 
 _NEXT_LINE_WORD_RE = re.compile(r"[\r\n]+([A-Za-z][A-Za-z0-9-]*:|[^\s\"',;\\]*)")
+_NEXT_LINE_TOKEN_RE = re.compile(r"[._~+/=-]*[\t\n\r\x85\u2028\u2029][A-Za-z0-9._~+/=\t\n\r\x85\u2028\u2029-]*")
+_PLAIN_SCHEME_IN_FRONT_RE = re.compile(r"(?:bearer|basic)[ \t]+\Z", re.IGNORECASE | re.ASCII)
 _PARAMETER_SCHEME_IN_FRONT_RE = re.compile(
     r"authorization[^A-Za-z0-9]{1,16}(?:" + "|".join(sorted(_AUTH_PARAMETER_SCHEMES)) + r")[ \t]+\Z", re.IGNORECASE | re.ASCII
 )
@@ -1191,6 +1217,10 @@ def _is_masked_list(text: str, start: int, end: int, replacement: str) -> bool:
     Such a mask stands for the whole list, so a header name or an ordinary word is
     not a part of it. What looks like a credential still counts.
     """
+    # A Bearer or Basic value that was masked before does not go on behind a tab or line break.
+    if (text.startswith(replacement, start) and _NEXT_LINE_TOKEN_RE.fullmatch(text, start + len(replacement), end)
+            and _PLAIN_SCHEME_IN_FRONT_RE.search(text, max(0, start - 80), start)):
+        return True
     if not text.startswith(replacement, start) or not _PARAMETER_SCHEME_IN_FRONT_RE.search(text, max(0, start - 80), start):
         return False
     following = _NEXT_LINE_WORD_RE.match(text, start + len(replacement))
@@ -1232,10 +1262,24 @@ def redact_control_insensitive(text: str, *, extra_secrets: Sequence[SecretValue
             output = _redact_once(last, extra_secrets=extra_secrets, pii=pii, replacement=replacement, codes_stay=codes_stay)
             if output == last:
                 break
+    elif _SCHEME_WORD_RE.search(text):
+        def once(value: str, attached: bool = True) -> str:
+            return _redact_once(value, extra_secrets=extra_secrets, pii=pii, replacement=replacement, codes_stay=codes_stay, attached=attached)
+
+        # A mask such as REDACTED can read like the start of a token. If only what is attached to a Bearer or
+        # Basic value kept a second run from adding to it, that goes now.
+        following = once(output)
+        before = output if following == output else once(text, False)
+        if following != output and once(before, False) == before:
+            for _count in range(8):
+                if following == output:
+                    break
+                output, following = following, once(following)
     return output
 
 
-def _redact_once(text: str, *, extra_secrets: Sequence[SecretValue], pii: PIIFlags, replacement: str, codes_stay: bool) -> str:
+def _redact_once(text: str, *, extra_secrets: Sequence[SecretValue], pii: PIIFlags, replacement: str, codes_stay: bool,
+                 attached: bool = True) -> str:
     """Redact secrets even when codes or unsafe characters interrupt them.
 
     Detection runs on views of the text without terminal codes and invisible
@@ -1252,7 +1296,7 @@ def _redact_once(text: str, *, extra_secrets: Sequence[SecretValue], pii: PIIFla
     for view, lines_apart in _detection_views(text, positions, hint_digits, include_raw):
         spans = detect_secret_spans(view.text, extra_secrets=extra_secrets, pii=pii, include_cookie=lines_apart, replacement=replacement)
         if lines_apart:
-            spans.extend(detect_added_spans(view.text, replacement))
+            spans.extend(detect_added_spans(view.text, replacement, view.ends if attached else None))
         for start, end, kind in spans:
             if start < end:
                 original_start, original_end = original_span(view, start, end)

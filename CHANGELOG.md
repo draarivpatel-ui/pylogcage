@@ -2,6 +2,12 @@
 
 All notable changes to this project are listed here. Versions follow Semantic Versioning.
 
+## [Unreleased]
+
+### Security
+
+- In 1.1.3 and earlier, a part of a `Bearer` or `Basic` token could stay readable when the token holds other signs without a space. Now everything that is attached to the token is redacted with it, except a field such as `,user=bob`. Update to this version. Look again at logs that an earlier version cleaned, and replace each token that is still partly readable. Cleaning such a log again does not remove what was left behind `[REDACTED]`.
+
 ## [1.1.3] - 2026-12-26
 
 ### Fixed
