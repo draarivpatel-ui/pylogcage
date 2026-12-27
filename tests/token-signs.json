@@ -50,17 +50,21 @@
     ["Bearer abc12345:x'secretXYZ789 end", "Bearer {R}'secretXYZ789 end"]
   ],
   "later_passes": [
-    ["Bearer abc12345:{aws}bearer Zz9secretXYZ789", "Bearer [REDACTED]:[REDACTED]bearer [REDACTED]", "Bearer [REDACTED]:[REDACTED]bearer [REDACTED]"],
-    ["Bearer abc12345:{aws}basic Zz9secretXYZ789 end", "Bearer [REDACTED]:[REDACTED]basic [REDACTED] end", "Bearer [REDACTED]:[REDACTED]basic [REDACTED] end"],
-    ["authorization=Bearer abc12345:{aws}bearer Zz9secretXYZ789", "authorization=Bearer [REDACTED]:[REDACTED]bearer [REDACTED]", "authorization=Bearer [REDACTED]:[REDACTED]bearer [REDACTED]"],
+    ["Bearer abc12345:{aws}bearer Zz9secretXYZ789", "Bearer [REDACTED] [REDACTED]", "Bearer [REDACTED] [REDACTED]"],
+    ["Bearer abc12345:{aws}basic Zz9secretXYZ789 end", "Bearer [REDACTED] [REDACTED] end", "Bearer [REDACTED] [REDACTED] end"],
+    ["authorization=Bearer abc12345:{aws}bearer Zz9secretXYZ789", "authorization=Bearer [REDACTED] [REDACTED]", "authorization=Bearer [REDACTED] [REDACTED]"],
     ["Authorization: Bearer abc12345:{aws}bearer Zz9secretXYZ789", "Authorization: Bearer [REDACTED] Zz9secretXYZ789", "Authorization: Bearer [REDACTED] Zz9secretXYZ789"],
-    ["Bearer abc12345?Authorization: t e=\"\nZz9secretXYZ789", "Bearer [REDACTED]?Authorization: t [REDACTED]", "Bearer [REDACTED]: t [REDACTED]\nZz9secretXYZ789"],
-    ["Bearer abc12345?Proxy-Authorization: t e=\"\nZz9secretXYZ789", "Bearer [REDACTED]?Proxy-Authorization: t [REDACTED]", "Bearer [REDACTED]: t [REDACTED]\nZz9secretXYZ789"],
+    ["Bearer abc12345?Authorization: t e=\"\nZz9secretXYZ789", "Bearer [REDACTED]: t [REDACTED]", "Bearer [REDACTED]: t [REDACTED]\nZz9secretXYZ789"],
+    ["Bearer abc12345?Proxy-Authorization: t e=\"\nZz9secretXYZ789", "Bearer [REDACTED]: t [REDACTED]", "Bearer [REDACTED]: t [REDACTED]\nZz9secretXYZ789"],
     ["Authorization=\"Bearer [REDACTED]\nZz9secretXYZ789", "Authorization=\"Bearer [REDACTED]", "Authorization=\"Bearer [REDACTED]\nZz9secretXYZ789"],
     ["authorization: \"Basic [REDACTED]\tZz9secretXYZ789", "authorization: \"Basic [REDACTED]", "authorization: \"Basic [REDACTED]"],
     ["Authorization=\"Bearer ***\nZz9secretXYZ789", "Authorization=\"Bearer [REDACTED]", "Authorization=\"Bearer [REDACTED]\nZz9secretXYZ789"],
     ["Authorization: OAuth k=\nBEARER abc12345:q= Zz9secretXYZ789", "Authorization: OAuth [REDACTED]", "Authorization: OAuth [REDACTED]\nBEARER [REDACTED] Zz9secretXYZ789"],
-    ["Authorization: Digest a=\"b\", bearer ab1\u2028Q5q} BEARER abc12345,user=&Zz9secretXYZ789", "Authorization: Digest [REDACTED]", "Authorization: Digest [REDACTED]"]
+    ["Authorization: Digest a=\"b\", bearer ab1\u2028Q5q} BEARER abc12345,user=&Zz9secretXYZ789", "Authorization: Digest [REDACTED]", "Authorization: Digest [REDACTED]"],
+    ["Bearer abc12345:Yy8secretXYZ789 x Bearer abc12345:{aws}bearer Zz9secretXYZ789", "Bearer [REDACTED] x Bearer [REDACTED] [REDACTED]", "Bearer [REDACTED] x Bearer [REDACTED] [REDACTED]"],
+    ["Bearer abc12345:{aws}bearer Zz9secretXYZ789 x\nBasic abc12345:Yy8secretXYZ789 end", "Bearer [REDACTED] [REDACTED] x\nBasic [REDACTED] end", "Bearer [REDACTED] [REDACTED] x\nBasic [REDACTED] end"],
+    ["Authorization: Bearer abc12345:Yy8secretXYZ789\r\nBearer abc12345:{aws}bearer Zz9secretXYZ789", "Authorization: Bearer [REDACTED]\r\nBearer [REDACTED] [REDACTED]", "Authorization: Bearer [REDACTED]\r\nBearer [REDACTED] [REDACTED]"],
+    ["{\"a\": \"Bearer abc12345:Yy8secretXYZ789\", \"b\": \"Bearer abc12345:{aws}bearer Zz9secretXYZ789\", \"c\": \"Bearer abc12345,Yy8secretXYZ789\"}", "{\"a\": \"Bearer [REDACTED]\", \"b\": \"Bearer [REDACTED] [REDACTED]\", \"c\": \"Bearer [REDACTED]\"}", "{\"a\": \"Bearer [REDACTED]\", \"b\": \"Bearer [REDACTED] [REDACTED]\", \"c\": \"Bearer [REDACTED]\"}"]
   ],
   "seeded": [
     ["Basic YWxhZGRpbjpv==|Zz9secret664/x7 and basic YWxhZGRpbjpv==->Zz9secret664/Bearer tail9.", "Basic [REDACTED]|Zz9secret664/x7 and basic [REDACTED]>Zz9secret664/Bearer tail9.", "Basic [REDACTED] and basic [REDACTED] tail9."],

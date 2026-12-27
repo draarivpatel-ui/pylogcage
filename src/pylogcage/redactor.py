@@ -4,7 +4,7 @@ from __future__ import annotations
 import base64
 import re
 from dataclasses import dataclass
-from typing import Any, Dict, Iterable, List, Match, NamedTuple, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, Iterable, List, Match, NamedTuple, Optional, Sequence, Tuple
 
 from .errors import LogCageInputError, invalid_options
 from .sanitizer import (
@@ -1247,8 +1247,8 @@ class _Pass(NamedTuple):
     attached: bool
 
 
-def _shown_places(text: str, passes: Sequence[_Pass], replacement: str) -> Set[int]:
-    """Return the places of text that can still be read after the passes.
+def _shown_places(text: str, passes: Sequence[_Pass], replacement: str) -> Sequence[int]:
+    """Return the place in text of each character of the result, and -1 for the characters of a mask.
 
     Each character is followed from pass to pass by its place, not by what it says.
     """
@@ -1260,7 +1260,23 @@ def _shown_places(text: str, passes: Sequence[_Pass], replacement: str) -> Set[i
         for place in _put_masks(places, spans, None, step.positions):
             following.extend([-1] * len(replacement) if place is None else (place,))
         places = following
-    return set(places) - {-1}
+    return places
+
+
+def _hide_places(result: str, hidden: Sequence[bool], replacement: str) -> str:
+    """Return result with one mask for every run of hidden characters, joined with a mask right beside it."""
+    pieces = [""]
+    start = 0
+    for end in range(1, len(result) + 1):
+        if end < len(result) and hidden[end] == hidden[start]:
+            continue
+        piece = replacement if hidden[start] else result[start:end]
+        start = end
+        if pieces[-1].endswith(replacement) and piece.startswith(replacement):
+            piece = piece[len(replacement):]
+        if piece:
+            pieces.append(piece)
+    return "".join(pieces)
 
 
 def redact_control_insensitive(text: str, *, extra_secrets: Sequence[SecretValue] = (),
@@ -1273,7 +1289,7 @@ def redact_control_insensitive(text: str, *, extra_secrets: Sequence[SecretValue
 
     What is attached to a Bearer or Basic value can be the clue for a later pass.
     So the text is also redacted without that rule. If this hides any place that
-    the first result shows, it is the result.
+    the first result shows, the result shows only the places that both show.
     """
     def run(attached: bool) -> Tuple[str, List[_Pass]]:
         output = text
@@ -1292,7 +1308,11 @@ def redact_control_insensitive(text: str, *, extra_secrets: Sequence[SecretValue
     if not any(done.attached for done in passes):
         return output
     before, passes_before = run(False)
-    return output if _shown_places(text, passes, replacement) <= _shown_places(text, passes_before, replacement) else before
+    shown = {-1, *_shown_places(text, passes, replacement)}
+    places = _shown_places(text, passes_before, replacement)
+    if shown <= {-1, *places}:
+        return output
+    return _hide_places(before, [place not in shown for place in places], replacement)
 
 
 def _redact_once(text: str, *, extra_secrets: Sequence[SecretValue], pii: PIIFlags, replacement: str, codes_stay: bool,
