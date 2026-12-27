@@ -4,7 +4,7 @@ from __future__ import annotations
 import base64
 import re
 from dataclasses import dataclass
-from typing import Dict, Iterable, List, Match, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Match, NamedTuple, Optional, Sequence, Set, Tuple
 
 from .errors import LogCageInputError, invalid_options
 from .sanitizer import (
@@ -144,26 +144,26 @@ def _merge_overlapping_spans(spans: Iterable[Span]) -> List[Span]:
     return merged
 
 
-def _apply_spans(text: str, spans: Sequence[Span], replacement: str, positions: Sequence[int]) -> str:
-    """Return the characters of text at positions, with the replacement for every span.
+def _put_masks(items: Sequence[Any], spans: Sequence[Span], replacement: Any, positions: Sequence[int]) -> List[Any]:
+    """Return the characters of a text at positions, or what stands for them, with the replacement for every span.
 
     A span without any of these positions is inside a removed code and gets no
     replacement. ``positions`` comes from the original text, so a replacement
     cannot turn a rest of a code into another one, or bring back what it hid.
     """
-    out = []  # type: List[str]
+    out = []  # type: List[Any]
     cursor = 0
     count = len(positions)
     for start, end, _kind in _merge_overlapping_spans(spans):
         while cursor < count and positions[cursor] < start:
-            out.append(text[positions[cursor]])
+            out.append(items[positions[cursor]])
             cursor += 1
         if cursor < count and positions[cursor] < end:
             out.append(replacement)
             while cursor < count and positions[cursor] < end:
                 cursor += 1
-    out.extend(text[index] for index in positions[cursor:])
-    return "".join(out)
+    out.extend(items[index] for index in positions[cursor:])
+    return out
 
 
 def _plain_view(text: str, positions: Sequence[int], line_break: str = "\n", other: str = "") -> View:
@@ -1105,8 +1105,8 @@ def _added_header_spans(text: str, replacement: str, ends: Optional[Sequence[int
         if stop >= 0 and _looks_like_credential(text, cursor, stop) and not _DATE_OR_NUMBER_RE.match(text[cursor:min(stop, cursor + 64)]):
             spans.append((cursor, stop, "authorization_token"))
             covered = stop
-            if is_plain_scheme:
-                spans.append((cursor, _attached_end(text, stop, ends), "authorization_token"))
+            if is_plain_scheme and ends is not None:
+                spans.append((cursor, _attached_end(text, stop, ends), ATTACHED))
     return spans
 
 
@@ -1125,7 +1125,7 @@ _ATTACHED_STOP_RE = re.compile(
     r"[\s\x00-\x1f\x85\"'\\<()\[\]{}]|(?<!-)>"
     r"|[,;&|][A-Za-z_][A-Za-z_.-]{0,31}[0-9]{0,2}[=:](?=(?:\\*[\"'])?[^\s\x00-\x1f\x85\"'\\,;&|=:.!?<>)\]}])"
 )
-_SCHEME_WORD_RE = re.compile(r"(?:bearer|basic)(?:[\s+]|%20)", re.IGNORECASE | re.ASCII)
+ATTACHED = "attached"  # the kind of such a place
 _SENTENCE_SIGNS = ".,;:!?`\u2026\u201c\u201d\u2018\u2019\u00bb\u3001\u3002"
 
 
@@ -1134,13 +1134,11 @@ def _is_header_scheme(text: str, index: int) -> bool:
     return _HEADER_IN_FRONT_RE.search(text, max(0, index - 80), index) is not None
 
 
-def _attached_end(text: str, end: int, ends: Optional[Sequence[int]]) -> int:
+def _attached_end(text: str, end: int, ends: Sequence[int]) -> int:
     """Return where a Bearer or Basic value really ends. Sentence signs at its very end stay.
 
-    ``ends`` comes from the view and tells a blank that is only a hint from a real one. Without it the end stays.
+    ``ends`` comes from the view and tells a blank that is only a hint from a real one.
     """
-    if ends is None:
-        return end
     stop = _ATTACHED_STOP_RE.search(text, end)
     while stop and ends[stop.start()] == START_HINT:
         stop = _ATTACHED_STOP_RE.search(text, stop.end())
@@ -1183,7 +1181,8 @@ def detect_added_spans(text: str, replacement: str = "", ends: Optional[Sequence
     spans.extend(_added_header_spans(text, replacement, ends))
     schemes = _added_scheme_spans(text, replacement)
     spans.extend(schemes)
-    spans.extend((start, _attached_end(text, end, ends), kind) for start, end, kind in schemes + detect_auth_scheme_spans(text))
+    if ends is not None:
+        spans.extend((start, _attached_end(text, end, ends), ATTACHED) for start, end, _kind in schemes + detect_auth_scheme_spans(text))
     for match in _COOKIE_PAIR_RE.finditer(text):
         opening = _OPENING_QUOTE_RE.match(text, match.end())
         end = _added_quoted_end(text, opening)
@@ -1204,8 +1203,6 @@ def _visible_secrets(secrets: Sequence[SecretValue]) -> Tuple[SecretValue, ...]:
 
 
 _NEXT_LINE_WORD_RE = re.compile(r"[\r\n]+([A-Za-z][A-Za-z0-9-]*:|[^\s\"',;\\]*)")
-_NEXT_LINE_TOKEN_RE = re.compile(r"[._~+/=-]*[\t\n\r\x85\u2028\u2029][A-Za-z0-9._~+/=\t\n\r\x85\u2028\u2029-]*")
-_PLAIN_SCHEME_IN_FRONT_RE = re.compile(r"(?:bearer|basic)[ \t]+\Z", re.IGNORECASE | re.ASCII)
 _PARAMETER_SCHEME_IN_FRONT_RE = re.compile(
     r"authorization[^A-Za-z0-9]{1,16}(?:" + "|".join(sorted(_AUTH_PARAMETER_SCHEMES)) + r")[ \t]+\Z", re.IGNORECASE | re.ASCII
 )
@@ -1217,10 +1214,6 @@ def _is_masked_list(text: str, start: int, end: int, replacement: str) -> bool:
     Such a mask stands for the whole list, so a header name or an ordinary word is
     not a part of it. What looks like a credential still counts.
     """
-    # A Bearer or Basic value that was masked before does not go on behind a tab or line break.
-    if (text.startswith(replacement, start) and _NEXT_LINE_TOKEN_RE.fullmatch(text, start + len(replacement), end)
-            and _PLAIN_SCHEME_IN_FRONT_RE.search(text, max(0, start - 80), start)):
-        return True
     if not text.startswith(replacement, start) or not _PARAMETER_SCHEME_IN_FRONT_RE.search(text, max(0, start - 80), start):
         return False
     following = _NEXT_LINE_WORD_RE.match(text, start + len(replacement))
@@ -1245,6 +1238,31 @@ def _whole_masks(text: str, spans: Sequence[Span], replacement: str) -> List[Spa
     return masks
 
 
+class _Pass(NamedTuple):
+    """What one pass did: the text it read, its masks, the characters it kept and whether it hid something attached."""
+
+    text: str
+    spans: Sequence[Span]
+    positions: Sequence[int]
+    attached: bool
+
+
+def _shown_places(text: str, passes: Sequence[_Pass], replacement: str) -> Set[int]:
+    """Return the places of text that can still be read after the passes.
+
+    Each character is followed from pass to pass by its place, not by what it says.
+    """
+    places = range(len(text))  # type: Sequence[int]
+    for step in passes:
+        # A mask that is replaced by itself stays what it is.
+        spans = [span for span in _merge_overlapping_spans(step.spans) if step.text[span[0]:span[1]] != replacement]
+        following = []  # type: List[int]
+        for place in _put_masks(places, spans, None, step.positions):
+            following.extend([-1] * len(replacement) if place is None else (place,))
+        places = following
+    return set(places) - {-1}
+
+
 def redact_control_insensitive(text: str, *, extra_secrets: Sequence[SecretValue] = (),
                                pii: PIIFlags = PIIFlags(), replacement: str = DEFAULT_REPLACEMENT,
                                codes_stay: bool = False) -> str:
@@ -1252,34 +1270,33 @@ def redact_control_insensitive(text: str, *, extra_secrets: Sequence[SecretValue
 
     So a text that was redacted before stays as it is. Each pass only masks more.
     A mask of the caller can look like a secret itself, so it gets one pass.
+
+    What is attached to a Bearer or Basic value can be the clue for a later pass.
+    So the text is also redacted without that rule. If this hides any place that
+    the first result shows, it is the result.
     """
-    output = _redact_once(text, extra_secrets=extra_secrets, pii=pii, replacement=replacement, codes_stay=codes_stay)
-    if replacement == DEFAULT_REPLACEMENT:
-        for _count in range(8):
+    def run(attached: bool) -> Tuple[str, List[_Pass]]:
+        output = text
+        passes = []  # type: List[_Pass]
+        for count in range(9 if replacement == DEFAULT_REPLACEMENT else 1):
             last = output
-            if last == text or not (replacement in last or has_encoded_text(last)):
+            if count and not (replacement in last or has_encoded_text(last)):
                 break
-            output = _redact_once(last, extra_secrets=extra_secrets, pii=pii, replacement=replacement, codes_stay=codes_stay)
+            output, done = _redact_once(last, extra_secrets=extra_secrets, pii=pii, replacement=replacement, codes_stay=codes_stay, attached=attached)
+            passes.append(done)
             if output == last:
                 break
-    elif _SCHEME_WORD_RE.search(text):
-        def once(value: str, attached: bool = True) -> str:
-            return _redact_once(value, extra_secrets=extra_secrets, pii=pii, replacement=replacement, codes_stay=codes_stay, attached=attached)
+        return output, passes
 
-        # A mask such as REDACTED can read like the start of a token. If only what is attached to a Bearer or
-        # Basic value kept a second run from adding to it, that goes now.
-        following = once(output)
-        before = output if following == output else once(text, False)
-        if following != output and once(before, False) == before:
-            for _count in range(8):
-                if following == output:
-                    break
-                output, following = following, once(following)
-    return output
+    output, passes = run(True)
+    if not any(done.attached for done in passes):
+        return output
+    before, passes_before = run(False)
+    return output if _shown_places(text, passes, replacement) <= _shown_places(text, passes_before, replacement) else before
 
 
 def _redact_once(text: str, *, extra_secrets: Sequence[SecretValue], pii: PIIFlags, replacement: str, codes_stay: bool,
-                 attached: bool = True) -> str:
+                 attached: bool) -> Tuple[str, _Pass]:
     """Redact secrets even when codes or unsafe characters interrupt them.
 
     Detection runs on views of the text without terminal codes and invisible
@@ -1305,7 +1322,9 @@ def _redact_once(text: str, *, extra_secrets: Sequence[SecretValue], pii: PIIFla
                 original_spans.append((original_start, original_end, kind))
     original_spans.extend(_whole_masks(text, original_spans, replacement))
     # Every span counts in full. Dropping one that overlaps another would leave a part of it readable.
-    return _apply_spans(text, original_spans, replacement, range(len(text)) if codes_stay else positions)
+    kept = range(len(text)) if codes_stay else positions
+    output = "".join(_put_masks(text, original_spans, replacement, kept))
+    return output, _Pass(text, original_spans, kept, any(kind == ATTACHED for _start, _end, kind in original_spans))
 
 
 def redact_secrets(text: str, *, extra_secrets: Optional[Iterable[object]] = None,

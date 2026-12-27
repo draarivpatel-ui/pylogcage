@@ -43,7 +43,24 @@
     ["token type bearer: see docs, Bearer of bad news: no", "token type bearer: see docs, Bearer of bad news: no"],
     ["Bearer <token>, basic auth: on, Bearer {R}: x", "Bearer <token>, basic auth: on, Bearer {R}: x"],
     ["key {aws}:x\tstatus=200", "key {R}:x\tstatus=200"],
-    ["GET /api/keys/{aws}/rotate?page=2", "GET /api/keys/{R}/rotate?page=2"]
+    ["GET /api/keys/{aws}/rotate?page=2", "GET /api/keys/{R}/rotate?page=2"],
+    ["Bearer abc12345:x(secretXYZ789 end", "Bearer {R}(secretXYZ789 end"],
+    ["Bearer abc12345:x<secretXYZ789 end", "Bearer {R}<secretXYZ789 end"],
+    ["Bearer abc12345:x\\/secretXYZ789 end", "Bearer {R}\\/secretXYZ789 end"],
+    ["Bearer abc12345:x'secretXYZ789 end", "Bearer {R}'secretXYZ789 end"]
+  ],
+  "later_passes": [
+    ["Bearer abc12345:{aws}bearer Zz9secretXYZ789", "Bearer [REDACTED]:[REDACTED]bearer [REDACTED]", "Bearer [REDACTED]:[REDACTED]bearer [REDACTED]"],
+    ["Bearer abc12345:{aws}basic Zz9secretXYZ789 end", "Bearer [REDACTED]:[REDACTED]basic [REDACTED] end", "Bearer [REDACTED]:[REDACTED]basic [REDACTED] end"],
+    ["authorization=Bearer abc12345:{aws}bearer Zz9secretXYZ789", "authorization=Bearer [REDACTED]:[REDACTED]bearer [REDACTED]", "authorization=Bearer [REDACTED]:[REDACTED]bearer [REDACTED]"],
+    ["Authorization: Bearer abc12345:{aws}bearer Zz9secretXYZ789", "Authorization: Bearer [REDACTED] Zz9secretXYZ789", "Authorization: Bearer [REDACTED] Zz9secretXYZ789"],
+    ["Bearer abc12345?Authorization: t e=\"\nZz9secretXYZ789", "Bearer [REDACTED]?Authorization: t [REDACTED]", "Bearer [REDACTED]: t [REDACTED]\nZz9secretXYZ789"],
+    ["Bearer abc12345?Proxy-Authorization: t e=\"\nZz9secretXYZ789", "Bearer [REDACTED]?Proxy-Authorization: t [REDACTED]", "Bearer [REDACTED]: t [REDACTED]\nZz9secretXYZ789"],
+    ["Authorization=\"Bearer [REDACTED]\nZz9secretXYZ789", "Authorization=\"Bearer [REDACTED]", "Authorization=\"Bearer [REDACTED]\nZz9secretXYZ789"],
+    ["authorization: \"Basic [REDACTED]\tZz9secretXYZ789", "authorization: \"Basic [REDACTED]", "authorization: \"Basic [REDACTED]"],
+    ["Authorization=\"Bearer ***\nZz9secretXYZ789", "Authorization=\"Bearer [REDACTED]", "Authorization=\"Bearer [REDACTED]\nZz9secretXYZ789"],
+    ["Authorization: OAuth k=\nBEARER abc12345:q= Zz9secretXYZ789", "Authorization: OAuth [REDACTED]", "Authorization: OAuth [REDACTED]\nBEARER [REDACTED] Zz9secretXYZ789"],
+    ["Authorization: Digest a=\"b\", bearer ab1\u2028Q5q} BEARER abc12345,user=&Zz9secretXYZ789", "Authorization: Digest [REDACTED]", "Authorization: Digest [REDACTED]"]
   ],
   "seeded": [
     ["Basic YWxhZGRpbjpv==|Zz9secret664/x7 and basic YWxhZGRpbjpv==->Zz9secret664/Bearer tail9.", "Basic [REDACTED]|Zz9secret664/x7 and basic [REDACTED]>Zz9secret664/Bearer tail9.", "Basic [REDACTED] and basic [REDACTED] tail9."],
