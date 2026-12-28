@@ -174,6 +174,16 @@ pylogcage sanitize --strip --max-length 512 < input.log
 pylogcage sanitize --redact-pii < input.log
 ```
 
+Sanitize one UTF-8 JSON value per input line, including nested fields:
+
+```bash
+pylogcage record --redact-pii < input.jsonl > safe.jsonl
+```
+
+`record` applies `sanitize_record` and writes one JSON value per line. It accepts `--strip`, `--escape`, `--redact-pii`, and repeated `--extra-secret` options. The `--max-length` limit applies to each string before JSON encoding.
+
+If a line cannot be decoded as JSON (including a blank line), `record` cleans it as plain text and writes it as a JSON string. Only text redaction applies to these lines. The command continues to the end, reports their count on stderr and exits with status `1`. It exits with `0` on success or `2` on usage or I/O errors.
+
 Audit a regular file or stdin without printing raw log content:
 
 ```bash
@@ -212,4 +222,4 @@ PYTHONPATH=src python3 -m unittest discover -s tests
 python3 -m build
 ```
 
-The standard-library test suite currently contains 717 tests. The project supports Python 3.9 through 3.13. Contributions must keep the runtime dependency-free and must not introduce dynamic typing syntax or standard-library modules unavailable on Python 3.9.
+The standard-library test suite currently contains 724 tests. The project supports Python 3.9 through 3.13. Contributions must keep the runtime dependency-free and must not introduce dynamic typing syntax or standard-library modules unavailable on Python 3.9.
