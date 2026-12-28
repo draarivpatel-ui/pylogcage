@@ -16,6 +16,7 @@ class TestCliHelp(PylogcageTestCase):
             ([], ("sanitize stdin line by line", "audit a log file or stdin")),
             (["sanitize"], ("--strip", "--escape", "escape unsafe characters visibly",
                             "--no-redact", "disable secret redaction")),
+            (["record"], ("--redact-pii", "--extra-secret", "per string")),
             (["audit"], ("--json", "emit machine-readable JSON", "source", "regular file path, or '-' for stdin")),
         )
         for command, phrases in cases:
@@ -93,6 +94,57 @@ class TestCliSanitize(PylogcageTestCase):
         result = run_cli(["sanitize", "--max-length", "4"], b"x\n")
         self.assertEqual(result.returncode, 2)
         self.assertIn(b"max_length", result.stderr)
+
+
+class TestCliRecord(PylogcageTestCase):
+    def test_record_sanitizes_fields_and_preserves_json_values(self):
+        data = b'{"nested":{"password":"sample"},"n":2}\r\n[true,"hello"]\nnull\n42'
+        result = run_cli(["record"], data)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, b"")
+        self.assertEqual([json.loads(line) for line in result.stdout.splitlines()], [
+            {"nested": {"password": "[REDACTED]"}, "n": 2}, [True, "hello"], None, 42,
+        ])
+
+    def test_record_applies_options_to_strings(self):
+        result = run_cli(["record", "--redact-pii", "--extra-secret", "sample",
+                          "--strip", "--max-length", "16"],
+                         b'["user@example.test","sample","a\\nb","12345678901234567890"]\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), ["[REDACTED]", "[REDACTED]", "ab", "12345[truncated]"])
+
+    def test_record_sanitizes_bad_line_and_continues(self):
+        result = run_cli(["record", "--extra-secret", "sample"], b'1\nbroken sample\n{"ok":true}\n')
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual([json.loads(line) for line in result.stdout.splitlines()],
+                         [1, "broken [REDACTED]", {"ok": True}])
+        self.assertIn(b"1 invalid JSON line", result.stderr)
+        self.assertNotIn(b"sample", result.stderr)
+
+    def test_record_counts_empty_and_invalid_lines(self):
+        result = run_cli(["record"], b'\nNaN\n"\xff"\n"ok"\n')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"3 invalid JSON lines", result.stderr)
+        self.assertEqual([json.loads(line) for line in result.stdout.splitlines()],
+                         ["", "NaN", '"\\xff"', "ok"])
+
+    def test_record_continues_after_decoder_recursion_error(self):
+        data = b"[" * 10000 + b"\nfalse\n"
+        result = run_cli(["record", "--max-length", "16"], data)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual([json.loads(line) for line in result.stdout.splitlines()],
+                         ["[" * 5 + "[truncated]", False])
+        self.assertIn(b"1 invalid JSON line", result.stderr)
+
+    def test_record_empty_stream(self):
+        result = run_cli(["record"])
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"", b""))
+
+    def test_record_invalid_options_are_usage_errors(self):
+        result = run_cli(["record", "--max-length", "4"], b'1\n')
+        self.assertEqual(result.returncode, 2)
+        self.assertIn(b"max_length", result.stderr)
+        self.assertEqual(result.stdout, b"")
 
 
 class TestCliAudit(PylogcageTestCase):
