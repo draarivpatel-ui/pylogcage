@@ -2,6 +2,12 @@
 
 All notable changes to this project are listed here. Versions follow Semantic Versioning.
 
+## [1.2.0] - 2026-12-28
+
+### Added
+
+- `pylogcage record` cleans JSON Lines from standard input. It knows the fields, so the value of a field such as `password` is redacted whatever it looks like. A line that is not valid JSON is cleaned as plain text, counted, and ends the command with exit code 1. Contributed by [@Pybsama](https://github.com/Pybsama) in [#22](https://github.com/draarivpatel-ui/pylogcage/pull/22).
+
 ## [1.1.4] - 2026-12-28
 
 ### Security

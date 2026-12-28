@@ -34,7 +34,7 @@ class TestCliSanitize(PylogcageTestCase):
     def test_version(self):
         result = run_cli(["--version"])
         self.assertEqual(result.returncode, 0)
-        self.assertIn(b"pylogcage 1.1.4", result.stdout)
+        self.assertIn(b"pylogcage 1.2.0", result.stdout)
 
     def test_sanitize_clean_input(self):
         result = run_cli(["sanitize"], b"hello world\n")
