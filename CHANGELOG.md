@@ -2,6 +2,12 @@
 
 All notable changes to this project are listed here. Versions follow Semantic Versioning.
 
+## [1.1.4] - 2026-12-28
+
+### Security
+
+- In 1.1.3 and earlier, a part of a `Bearer` or `Basic` token could stay readable when the token holds other signs without a space. Now the rest of the token is redacted too, up to the next blank, quote, bracket, backslash, `<` or `>` (not the `>` of `->`). What follows one of these signs stays readable, and so does a field such as `,user=bob`, `,client_ip=::1`, `,user=""` or `,http2_stream=5`. Some other fields are redacted with the token, for example `,sha256=abc` or `,port=:8080`. The README says which fields stay. Update to 1.1.4. Look again at logs that an earlier version cleaned, and replace each token that is still partly readable. Cleaning such a log again does not remove what was left behind `[REDACTED]`.
+
 ## [1.1.3] - 2026-12-26
 
 ### Fixed
