@@ -227,7 +227,13 @@ class TestCliAudit(PylogcageTestCase):
         with tempfile.TemporaryDirectory() as folder:
             result = run_cli(["audit", folder])
         self.assertEqual(result.returncode, 2)
-        self.assertIn(b"not a regular file", result.stderr)
+        if os.name == "nt":
+            # Windows refuses to open a directory at os.open time, so the
+            # refusal carries the operating system error instead of the
+            # regular-file check. The directory is still refused with exit 2.
+            self.assertIn(b"Permission denied", result.stderr)
+        else:
+            self.assertIn(b"not a regular file", result.stderr)
 
     def test_audit_missing_file_rejected(self):
         with tempfile.TemporaryDirectory() as folder:
