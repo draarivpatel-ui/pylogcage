@@ -88,7 +88,18 @@
     ["Bearer abc12345,2x_id=7 end", "Bearer {R} end"],
     ["Bearer abc12345,aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa2_b=7 end", "Bearer {R} end"],
     ["Bearer abc12345,Zzsecret= end", "Bearer {R} end"],
-    ["Bearer abc12345->Zz9secret,a=b end", "Bearer {R},a=b end"]
+    ["Bearer abc12345->Zz9secret,a=b end", "Bearer {R},a=b end"],
+    ["{\"msg\": \"sent \\\"Bearer abc12345&Zzsecretpart=\\\"\"}", "{\"msg\": \"sent \\\"Bearer {R}\\\"\"}"],
+    ["{\"msg\": \"sent \\\"Bearer abc12345,Zzsecretpart=\\\"\"}", "{\"msg\": \"sent \\\"Bearer {R}\\\"\"}"],
+    ["{\"msg\": \"sent \\\"Bearer abc12345;Zzsecretpart=\\\"\"}", "{\"msg\": \"sent \\\"Bearer {R}\\\"\"}"],
+    ["{\"msg\": \"sent \\\"Bearer abc12345|Zzsecretpart=\\\"\"}", "{\"msg\": \"sent \\\"Bearer {R}\\\"\"}"],
+    ["{\"msg\": \"sent \\\"Bearer abc12345&Zzsecretpart:\\\"\"}", "{\"msg\": \"sent \\\"Bearer {R}:\\\"\"}"],
+    ["{\"msg\": \"sent \\\"Bearer abc12345,Zzsecretpart=\\\"\", \"n\": 1}", "{\"msg\": \"sent \\\"Bearer {R}\\\"\", \"n\": 1}"],
+    ["{'msg': 'sent \\'Bearer abc12345&Zzsecretpart=\\''}", "{'msg': 'sent \\'Bearer {R}\\''}"],
+    ["{\"in\": \"{\\\"msg\\\": \\\"sent \\\\\\\"Bearer abc12345&Zzsecretpart=\\\\\\\"\\\"}\"}", "{\"in\": \"{\\\"msg\\\": \\\"sent \\\\\\\"Bearer {R}\\\\\\\"\\\"}\"}"],
+    ["sent Bearer abc12345,Zzsecretpart=\"\\\" end", "sent Bearer {R}\"\\\" end"],
+    ["{\"in\": \"{\\\"msg\\\": \\\"sent Bearer abc12345:x,user=\\\\\\\"\\\\\\\",a=b\\\"}\"}", "{\"in\": \"{\\\"msg\\\": \\\"sent Bearer {R},user=\\\\\\\"\\\\\\\",a=b\\\"}\"}"],
+    ["{'msg': 'sent Bearer abc12345:x,user=\\'\\',a=b'}", "{'msg': 'sent Bearer {R},user=\\'\\',a=b'}"]
   ],
   "later_passes": [
     ["Bearer abc12345:{aws}bearer Zz9secretXYZ789", "Bearer [REDACTED] [REDACTED]", "Bearer [REDACTED] [REDACTED]"],
