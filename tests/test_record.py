@@ -157,7 +157,9 @@ class TestRecordScalars(PylogcageTestCase):
         self.assertEqual(sanitize_record(value), "00000000-0000-0000-0000-000000000000")
 
     def test_path(self):
-        self.assertEqual(sanitize_record(Path("a/b")), "a/b")
+        # str(Path) uses the platform separator, so the expected text is the
+        # path's own string form on every platform.
+        self.assertEqual(sanitize_record(Path("a/b")), str(Path("a/b")))
 
     def test_bytes_pathlike(self):
         self.assertEqual(sanitize_record(BytesPath()), "path-bytes")
